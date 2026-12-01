@@ -91,8 +91,6 @@
       dealerFeeCandidates: [],
       dealerFeeAngle: 0,
       pointerKickDeg: 0,
-      roulettePhaseText: '',
-      isNearFinish: false,
       isDrawingDealerFee: false,
       showDealerFeeModal: false,
       dealerFeeWinCelebration: false,
@@ -419,13 +417,29 @@
       fireworkRafId = requestAnimationFrame(stepFireworks);
     }
 
-    // 멈춤이나 진동 없이 정방향으로만 서서히 감속하며 화살표에 다가가는 단조 증가 커브
-    function smoothApproachCurve(t) {
-      // t: 0 ~ 1
-      // 초반~중반(0 ~ 0.35)은 속도가 완만히 붙고, 이후(0.35 ~ 1.0) 끝까지 부드럽게 줄어들며 멈춤
-      const p = 2.6;
-      const g = (x) => Math.pow(x, p);
-      return g(t) / (g(t) + g(1 - t));
+    // 총 10초: 초반 3초 빠른 스핀(0~0.3) -> 중반 4초 서서히 감속(0.3~0.7) -> 후반 3초 멈출 듯 말 듯(0.7~1.0)
+    function tenSecondRouletteCurve(t) {
+      // 각 구간의 속도(도함수)가 연속적으로 이어지는 조각별 곡선 (단조 증가)
+      // 1) 0.0 ~ 0.3 (3초): 빠르게 회전, 진행률 0.00 -> 0.54 (평균 속도 1.80/s)
+      // 2) 0.3 ~ 0.7 (4초): 서서히 감속, 진행률 0.54 -> 0.90 (초반 1.80/s에서 0.15/s로 부드럽게 감소)
+      // 3) 0.7 ~ 1.0 (3초): 멈출 듯 말 듯 극저속 접근, 진행률 0.90 -> 1.00 (0.15/s에서 0으로 부드럽게 멈춤)
+      if (t <= 0.3) {
+        const u = t / 0.3;
+        return 0.54 * u;
+      }
+      if (t <= 0.7) {
+        const u = (t - 0.3) / 0.4;
+        // 3차 에르미트 감속: u=0일 때 기울기 1.44, u=1일 때 기울기 0.12
+        const h00 = 2 * u * u * u - 3 * u * u + 1;
+        const h10 = u * u * u - 2 * u * u + u;
+        const h01 = -2 * u * u * u + 3 * u * u;
+        const h11 = u * u * u - u * u;
+        return 0.54 + 0.36 * (h00 * 0 + h10 * 1.6 + h01 * 1 + h11 * 0.13);
+      }
+      const u = (t - 0.7) / 0.3;
+      // 멈출 듯 말 듯 미세하게 기어가듯 멈추는 감속 (끝에서 기울기 0)
+      const easeOut = 1 - Math.pow(1 - u, 3.2);
+      return 0.90 + 0.10 * easeOut;
     }
 
     function startDealerFeeRoulette() {
@@ -448,7 +462,7 @@
       const targetSectorAngle = ((-winnerIndex * sliceDeg) % 360 + 360) % 360;
       let deltaToTarget = (targetSectorAngle - currentMod + 360) % 360;
       if (deltaToTarget < 25) deltaToTarget += 360;
-      const extraSpins = 360 * 9;
+      const extraSpins = 360 * 12;
       const startAngle = state.dealerFeeAngle;
       const endAngle = startAngle + extraSpins + deltaToTarget;
 
@@ -457,8 +471,6 @@
       state.dealerFeeCandidates = candidates;
       state.dealerFeeWinner = winnerName;
       state.pointerKickDeg = 0;
-      state.roulettePhaseText = '룰렛 회전 시작...';
-      state.isNearFinish = false;
       state.isDrawingDealerFee = true;
       state.dealerFeeDone = false;
       state.dealerFeeWinCelebration = false;
@@ -466,42 +478,25 @@
       render();
       drawWheelCanvas();
 
-      const duration = 6500;
+      const duration = 10000; // 총 10초 (3초 빠른 회전 + 4초 서서히 감속 + 3초 멈출 듯 말 듯)
       const startTime = performance.now();
 
       function animateWheel(now) {
         const elapsed = now - startTime;
         const progress = Math.min(1, elapsed / duration);
-        const curved = smoothApproachCurve(progress);
+        const curved = tenSecondRouletteCurve(progress);
         const nextAngle = startAngle + (endAngle - startAngle) * curved;
 
         const curSliceIdx = Math.floor(nextAngle / sliceDeg);
         if (curSliceIdx !== lastSliceIdx) {
           lastSliceIdx = curSliceIdx;
-          state.pointerKickDeg = -24;
+          state.pointerKickDeg = -22;
         } else {
-          state.pointerKickDeg *= 0.74;
+          state.pointerKickDeg *= 0.75;
         }
 
         state.dealerFeeAngle = nextAngle;
-
-        let phaseChanged = false;
-        const nextPhase = progress < 0.45
-          ? '룰렛이 돌아가는 중...'
-          : (progress < 0.78
-              ? '서서히 속도가 줄어드는 중...'
-              : '화살표에 다가가는 중...');
-        const nextNear = progress >= 0.78;
-
-        if (nextPhase !== state.roulettePhaseText || nextNear !== state.isNearFinish) {
-          state.roulettePhaseText = nextPhase;
-          state.isNearFinish = nextNear;
-          phaseChanged = true;
-        }
-
-        if (phaseChanged) {
-          render();
-        }
+        // 회전 도중 render()를 호출하지 않아 화면 깜빡임이 전혀 없음
         drawWheelCanvas();
 
         const ptrEl = document.getElementById('roulettePointer');
@@ -516,8 +511,6 @@
           state.dealerFeeAngle = endAngle;
           state.pointerKickDeg = 0;
           state.isDrawingDealerFee = false;
-          state.isNearFinish = false;
-          state.roulettePhaseText = '';
           state.dealerFeeDone = true;
           state.dealerFeeWinCelebration = true;
           render();
@@ -856,17 +849,17 @@
       if (!state.showDealerFeeModal) return '';
 
       return '<div id="feeModalBackdrop" data-act="closeFeeModal" style="position:fixed;inset:0;z-index:120;background:rgba(2,6,23,0.84);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px;">' +
-        '<div class="roulette-modal-pop" onclick="event.stopPropagation()" style="position:relative;width:100%;max-width:380px;background:linear-gradient(180deg,#111827 0%,#090d16 100%);border:2px solid ' + (state.isNearFinish ? '#fbbf24' : 'rgba(251,191,36,0.55)') + ';border-radius:24px;padding:18px 14px;text-align:center;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,0.8);">' +
+        '<div class="roulette-modal-pop" onclick="event.stopPropagation()" style="position:relative;width:100%;max-width:380px;background:linear-gradient(180deg,#111827 0%,#090d16 100%);border:2px solid rgba(251,191,36,0.65);border-radius:24px;padding:20px 14px;text-align:center;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,0.8);">' +
         '<canvas id="fireworkCanvas" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:20;"></canvas>' +
         '<div style="position:relative;z-index:10;">' +
         '<div style="font-size:11px;font-weight:900;letter-spacing:1.4px;color:#fcd34d;">🎡 DEALER FEE ROULETTE</div>' +
-        '<div style="font-size:16px;font-weight:900;color:#fff;margin-top:2px;margin-bottom:10px;">' +
-        (state.isDrawingDealerFee ? '룰렛 추첨 진행 중...' : (state.dealerFeeDone ? '딜러비 추첨 결과!' : '딜러비 원형 룰렛')) +
+        '<div style="font-size:16px;font-weight:900;color:#fff;margin-top:2px;margin-bottom:14px;">' +
+        (state.dealerFeeDone && !state.isDrawingDealerFee ? '딜러비 추첨 결과!' : '딜러비 원형 룰렛') +
         '</div>' +
 
-        '<div style="position:relative;width:254px;height:254px;margin:0 auto 12px auto;display:flex;align-items:center;justify-content:center;">' +
+        '<div style="position:relative;width:262px;height:262px;margin:0 auto 14px auto;display:flex;align-items:center;justify-content:center;">' +
         '<div id="roulettePointer" style="position:absolute;top:-9px;left:50%;transform:translateX(-50%);transform-origin:50% 4px;z-index:15;width:0;height:0;border-left:14px solid transparent;border-right:14px solid transparent;border-top:25px solid #fbbf24;filter:drop-shadow(0 3px 6px rgba(0,0,0,0.75));transition:transform 0.04s linear;"></div>' +
-        '<canvas id="rouletteWheelCanvas" width="246" height="246" style="width:246px;height:246px;border-radius:999px;box-shadow:0 0 28px rgba(251,191,36,0.28);"></canvas>' +
+        '<canvas id="rouletteWheelCanvas" width="254" height="254" style="width:254px;height:254px;border-radius:999px;box-shadow:0 0 28px rgba(251,191,36,0.28);"></canvas>' +
         '</div>' +
 
         (state.dealerFeeDone && !state.isDrawingDealerFee
@@ -875,9 +868,7 @@
             '<div style="font-size:26px;font-weight:900;color:#ffffff;margin-top:6px;">' + state.dealerFeeWinner + '</div>' +
             '<div style="font-size:11px;color:#fde68a;margin-top:2px;">창을 닫아도 당첨자 이름이 화면에 유지됩니다</div>' +
             '</div>'
-          : '<div style="background:' + (state.isNearFinish ? 'rgba(251,191,36,0.14)' : '#060a13') + ';border:1px solid ' + (state.isNearFinish ? '#fbbf24' : '#1e293b') + ';border-radius:14px;padding:11px;margin-bottom:12px;font-size:12px;font-weight:900;color:#fde68a;">' +
-            (state.roulettePhaseText || ('대상 ' + state.dealerFeeCandidates.length + '명 중 1명 추첨 중...')) +
-            '</div>') +
+          : '') +
 
         '<div style="display:flex;gap:8px;">' +
         '<button type="button" data-act="drawFee" ' + (state.isDrawingDealerFee ? 'disabled' : '') + ' style="flex:1;height:44px;border-radius:12px;border:none;background:' + (state.isDrawingDealerFee ? '#334155' : '#fbbf24') + ';color:' + (state.isDrawingDealerFee ? '#94a3b8' : '#060a13') + ';font-size:13px;font-weight:900;cursor:pointer;">' +
