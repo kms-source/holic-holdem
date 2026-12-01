@@ -546,21 +546,17 @@
       const totalPlus = enriched.reduce((s, p) => s + p.plusAmount, 0);
       const totalLoss = enriched.reduce((s, p) => s + p.lossAmount, 0);
 
-      // 총 맨징 금액 = 총 손실 금액 - 총 플러스 금액
       const grossManjing = Math.max(0, totalLoss - totalPlus);
-
-      // 최종 맨징 금액 = 총 맨징 금액 - 오늘의 게임비 - 1~3등 상금 합계
       const netManjing = Math.max(0, grossManjing - gameFee - totalPrize);
 
-      // 플러스 인원 중 플러스 금액 순으로 1~3등 매칭 (금메달/은메달/동메달)
       const sortedPlusPlayers = enriched
         .filter(p => p.sign === '+')
         .sort((a, b) => b.plusAmount - a.plusAmount);
 
       const medalDefs = [
-        { rank: 1, medal: '🥇', label: '1등(금메달)', prize: prize1 },
-        { rank: 2, medal: '🥈', label: '2등(은메달)', prize: prize2 },
-        { rank: 3, medal: '🥉', label: '3등(동메달)', prize: prize3 }
+        { rank: 1, medal: '🥇', label: '1등', prize: prize1 },
+        { rank: 2, medal: '🥈', label: '2등', prize: prize2 },
+        { rank: 3, medal: '🥉', label: '3등', prize: prize3 }
       ];
 
       const topPrizeWinners = medalDefs
@@ -575,7 +571,6 @@
         })
         .filter(Boolean);
 
-      // 손실 인원만 필터링하여 비율 배분
       const lossPlayers = enriched.filter(p => p.sign === '-');
 
       const rawLossItems = lossPlayers.map(p => {
@@ -668,17 +663,17 @@
           lines.push(
             (idx + 1) + '. ' + it.name +
             ' - 손실 -' + fmt(it.lossAmount) + '원 (' + (it.ratio * 100).toFixed(1) + '%)' +
-            ' → 맨징 +' + fmt(it.settled) + '원 / 최종손실 -' + fmt(it.finalLoss) + '원'
+            ' → 맨징 +' + fmt(it.settled) + '원 / 최종입금액 -' + fmt(it.finalLoss) + '원'
           );
         });
       } else {
         lines.push('• 손실 인원 없음');
       }
 
-      lines.push('', '🏆 오늘의 상금 (플러스 1~3등)');
+      lines.push('', '🏆 오늘의 상금');
       if (r.topPrizeWinners.length) {
         r.topPrizeWinners.forEach(w => {
-          lines.push(w.medal + ' ' + w.label + ' ' + w.name + ' (플러스 +' + fmt(w.plusAmount) + '원) → 상금 ' + fmt(w.prize) + '원');
+          lines.push(w.medal + ' ' + w.label + ' ' + w.name + ' → 상금 ' + fmt(w.prize) + '원');
         });
       } else {
         lines.push('• 플러스 상금 대상자 없음');
@@ -726,10 +721,10 @@
 
     function createSettlementCanvas() {
       const r = getActiveSettlementData();
-      const width = 940;
+      const width = 1040;
       const lossCount = Math.max(r.lossItems.length, 1);
       const prizeCount = Math.max(r.topPrizeWinners.length, 1);
-      const height = 360 + lossCount * 82 + prizeCount * 64;
+      const height = 350 + lossCount * 76 + prizeCount * 60;
 
       const canvas = document.createElement('canvas');
       canvas.width = width;
@@ -762,85 +757,91 @@
       ctx.fillStyle = '#fda4af';
       ctx.font = 'bold 22px sans-serif';
       ctx.fillText('손실 인원 맨징 내역', 56, curY);
-      curY += 26;
+      curY += 24;
 
       if (r.lossItems.length) {
         r.lossItems.forEach((item, idx) => {
-          const y = curY + idx * 82;
+          const y = curY + idx * 76;
           ctx.fillStyle = 'rgba(30, 41, 59, 0.85)';
-          ctx.fillRect(56, y - 24, width - 112, 66);
+          ctx.fillRect(56, y - 22, width - 112, 60);
 
+          // 1. 이름
           ctx.fillStyle = '#f8fafc';
-          ctx.font = 'bold 23px sans-serif';
-          ctx.fillText((idx + 1) + '. ' + item.name, 76, y + 6);
+          ctx.font = 'bold 22px sans-serif';
+          ctx.textAlign = 'left';
+          ctx.fillText((idx + 1) + '. ' + item.name, 76, y + 15);
 
+          // 2. 손실액(비율)
           ctx.fillStyle = '#fda4af';
           ctx.font = '19px sans-serif';
-          ctx.fillText('-' + fmt(item.lossAmount) + '원 (' + (item.ratio * 100).toFixed(1) + '%)', 260, y + 6);
+          ctx.fillText('-' + fmt(item.lossAmount) + '원 (' + (item.ratio * 100).toFixed(1) + '%)', 255, y + 15);
 
+          // 3. 맨징금액 (수평 정렬)
           ctx.fillStyle = '#34d399';
-          ctx.font = 'bold 22px sans-serif';
+          ctx.font = 'bold 21px sans-serif';
           ctx.textAlign = 'right';
-          ctx.fillText('맨징 +' + fmt(item.settled) + '원', width - 76, y + 2);
+          ctx.fillText('맨징 +' + fmt(item.settled) + '원', width - 255, y + 15);
 
+          // 4. 최종입금액 (수평 정렬, 기존 최종손실 색상 유지)
           ctx.fillStyle = '#fda4af';
-          ctx.font = 'bold 18px sans-serif';
-          ctx.fillText('최종손실 -' + fmt(item.finalLoss) + '원', width - 76, y + 28);
+          ctx.font = 'bold 21px sans-serif';
+          ctx.fillText('최종입금액 -' + fmt(item.finalLoss) + '원', width - 76, y + 15);
           ctx.textAlign = 'left';
         });
-        curY += r.lossItems.length * 82 + 12;
+        curY += r.lossItems.length * 76 + 14;
       } else {
         ctx.fillStyle = '#94a3b8';
         ctx.font = '20px sans-serif';
         ctx.fillText('손실 인원이 없습니다.', 76, curY + 12);
-        curY += 64;
+        curY += 62;
       }
 
-      // 오늘의 상금 (1~3등 메달)
+      // 오늘의 상금 (메달 + 1등/2등/3등 표기, 괄호 설명 제거)
       ctx.fillStyle = '#fde68a';
       ctx.font = 'bold 22px sans-serif';
-      ctx.fillText('오늘의 상금 (플러스 1~3등)', 56, curY);
-      curY += 26;
+      ctx.fillText('오늘의 상금', 56, curY);
+      curY += 24;
 
       if (r.topPrizeWinners.length) {
         r.topPrizeWinners.forEach((w, idx) => {
-          const y = curY + idx * 64;
+          const y = curY + idx * 60;
           ctx.fillStyle = 'rgba(30, 41, 59, 0.75)';
-          ctx.fillRect(56, y - 22, width - 112, 52);
+          ctx.fillRect(56, y - 20, width - 112, 48);
 
           ctx.fillStyle = '#ffffff';
           ctx.font = 'bold 21px sans-serif';
-          ctx.fillText(w.medal + ' ' + w.label + ' · ' + w.name, 76, y + 10);
+          ctx.textAlign = 'left';
+          ctx.fillText(w.medal + ' ' + w.label + ' · ' + w.name, 76, y + 11);
 
           ctx.fillStyle = '#fbbf24';
           ctx.font = 'bold 22px sans-serif';
           ctx.textAlign = 'right';
-          ctx.fillText('상금 ' + fmt(w.prize) + '원', width - 76, y + 10);
+          ctx.fillText('상금 ' + fmt(w.prize) + '원', width - 76, y + 11);
           ctx.textAlign = 'left';
         });
-        curY += r.topPrizeWinners.length * 64 + 14;
+        curY += r.topPrizeWinners.length * 60 + 16;
       } else {
         ctx.fillStyle = '#94a3b8';
         ctx.font = '20px sans-serif';
         ctx.fillText('플러스 상금 대상자가 없습니다.', 76, curY + 10);
-        curY += 56;
+        curY += 54;
       }
 
       // 최종 맨징 금액
       ctx.fillStyle = 'rgba(16, 185, 129, 0.18)';
-      ctx.fillRect(56, curY - 24, width - 112, 64);
+      ctx.fillRect(56, curY - 22, width - 112, 62);
       ctx.strokeStyle = '#34d399';
       ctx.lineWidth = 2;
-      ctx.strokeRect(56, curY - 24, width - 112, 64);
+      ctx.strokeRect(56, curY - 22, width - 112, 62);
 
       ctx.fillStyle = '#fde68a';
       ctx.font = 'bold 24px sans-serif';
-      ctx.fillText('최종 맨징 금액', 76, curY + 14);
+      ctx.fillText('최종 맨징 금액', 76, curY + 16);
 
       ctx.fillStyle = '#34d399';
       ctx.font = 'bold 28px sans-serif';
       ctx.textAlign = 'right';
-      ctx.fillText(fmt(r.netManjing) + '원', width - 76, curY + 16);
+      ctx.fillText(fmt(r.netManjing) + '원', width - 76, curY + 18);
       ctx.textAlign = 'left';
 
       return canvas;
@@ -1069,7 +1070,7 @@
                 '</div>' +
                 '<div style="display:flex;justify-content:space-between;font-size:12px;font-weight:900;">' +
                 '<span style="color:#34d399;">맨징 +' + fmt(it.settled) + '원</span>' +
-                '<span style="color:#fda4af;">최종손실 -' + fmt(it.finalLoss) + '원</span>' +
+                '<span style="color:#fda4af;">최종입금액 -' + fmt(it.finalLoss) + '원</span>' +
                 '</div></div>'
               ).join('')
             : '<div style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:10px;text-align:center;font-size:12px;color:#94a3b8;">손실 인원이 없습니다.</div>';
@@ -1080,7 +1081,6 @@
                 '<div style="display:flex;align-items:center;gap:6px;">' +
                 '<span style="font-size:16px;">' + w.medal + '</span>' +
                 '<span style="font-size:12px;font-weight:900;color:#fff;">' + w.label + ' · ' + w.name + '</span>' +
-                '<span style="font-size:10px;font-weight:800;color:#6ee7b7;">(+' + fmt(w.plusAmount) + '원)</span>' +
                 '</div>' +
                 '<span style="font-size:13px;font-weight:900;color:#fbbf24;">' + fmt(w.prize) + '원</span>' +
                 '</div>'
@@ -1109,17 +1109,14 @@
             '<span style="font-weight:900;color:#fda4af;">-' + fmt(r.gameFee) + '원</span>' +
             '</div>' +
 
-            // 1. 손실 인원 내역
             '<div style="font-size:11px;font-weight:900;color:#fda4af;margin-bottom:6px;">손실 인원 비율별 맨징 내역 (' + r.lossItems.length + '명)</div>' +
             lossListHtml +
 
-            // 2. 오늘의 상금 (손실 인원 내역과 최종 맨징 금액 사이)
             '<div style="border-top:1px solid #1e293b;margin-top:10px;padding-top:10px;margin-bottom:10px;">' +
-            '<div style="font-size:11px;font-weight:900;color:#fde68a;margin-bottom:6px;">🏆 오늘의 상금 (플러스 1~3등)</div>' +
+            '<div style="font-size:11px;font-weight:900;color:#fde68a;margin-bottom:6px;">🏆 오늘의 상금</div>' +
             prizeListHtml +
             '</div>' +
 
-            // 3. 최종 맨징 금액
             '<div style="background:rgba(16,185,129,0.14);border:1.5px solid #34d399;border-radius:12px;padding:11px 12px;display:flex;justify-content:space-between;align-items:center;">' +
             '<span style="font-size:13px;font-weight:900;color:#fde68a;">최종 맨징 금액</span>' +
             '<span style="font-size:16px;font-weight:900;color:#34d399;">' + fmt(r.netManjing) + '원</span>' +
