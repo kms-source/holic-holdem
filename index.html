@@ -20,12 +20,20 @@
     }
     * { box-sizing: border-box; }
 
-    @keyframes slotPulse {
-      0%, 100% { transform: scale(1); box-shadow: 0 0 0 rgba(251, 191, 36, 0); }
-      50% { transform: scale(1.04); box-shadow: 0 0 22px rgba(251, 191, 36, 0.45); }
+    @keyframes modalPop {
+      0% { opacity: 0; transform: scale(0.84) translateY(14px); }
+      100% { opacity: 1; transform: scale(1) translateY(0); }
     }
-    .roulette-active {
-      animation: slotPulse 0.22s infinite;
+    @keyframes winBounce {
+      0% { transform: scale(0.7); opacity: 0; }
+      65% { transform: scale(1.08); opacity: 1; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .roulette-modal-pop {
+      animation: modalPop 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    .win-badge-pop {
+      animation: winBounce 0.36s cubic-bezier(0.22, 1, 0.36, 1) forwards;
     }
   </style>
 </head>
@@ -78,10 +86,13 @@
       dealerName: '',
       seatAssignments: [],
 
-      // 딜러비 추첨 (1명 + 액션 연출)
+      // 딜러비 추첨 (원형 룰렛 모달 + 1명 추첨)
       dealerFeeWinner: '',
-      dealerFeeRollingName: '',
+      dealerFeeCandidates: [],
+      dealerFeeAngle: 0,
       isDrawingDealerFee: false,
+      showDealerFeeModal: false,
+      dealerFeeWinCelebration: false,
       dealerFeeDone: false,
 
       // 맨징 정산 (만원 단위 입력)
@@ -90,7 +101,7 @@
       prize3Man: 0,
       gameFeeMan: 0,
       roundTo100: true,
-      playerEntries: [], // { id, name, sign: '+' | '-', amountMan: number }
+      playerEntries: [],
       settlementCalculated: false,
       settlementResult: null,
       lastSig: '',
@@ -100,7 +111,8 @@
       toast: ''
     };
 
-    let feeTimer = null;
+    let rouletteRafId = null;
+    let fireworkRafId = null;
 
     function getAttendees() {
       return [...new Set([...state.selectedMembers, ...state.guestMembers])].filter(x => x && x.trim());
@@ -208,8 +220,9 @@
         const elig = getEligibleDealerFee();
         if (!elig.includes(state.dealerFeeWinner)) {
           state.dealerFeeWinner = '';
-          state.dealerFeeRollingName = '';
+          state.dealerFeeCandidates = [];
           state.dealerFeeDone = false;
+          state.showDealerFeeModal = false;
         }
       }
     }
@@ -236,12 +249,177 @@
         ...others.map((name, idx) => ({ label: (idx + 1) + '번', name, isDealer: false }))
       ];
       state.dealerFeeWinner = '';
-      state.dealerFeeRollingName = '';
+      state.dealerFeeCandidates = [];
       state.dealerFeeDone = false;
+      state.showDealerFeeModal = false;
       render();
     }
 
-    function startDealerFeeDraw() {
+    function stopRouletteAnimations() {
+      if (rouletteRafId) {
+        cancelAnimationFrame(rouletteRafId);
+        rouletteRafId = null;
+      }
+      if (fireworkRafId) {
+        cancelAnimationFrame(fireworkRafId);
+        fireworkRafId = null;
+      }
+    }
+
+    function drawWheelCanvas() {
+      const canvas = document.getElementById('rouletteWheelCanvas');
+      const names = state.dealerFeeCandidates;
+      if (!canvas || !names || !names.length) return;
+
+      const ctx = canvas.getContext('2d');
+      const size = canvas.width;
+      const cx = size / 2;
+      const cy = size / 2;
+      const r = size / 2 - 8;
+      const n = names.length;
+      const sliceDeg = 360 / n;
+      const sliceRad = (2 * Math.PI) / n;
+
+      const palette = [
+        '#0f766e', '#1d4ed8', '#7e22ce', '#be123c',
+        '#b45309', '#047857', '#4338ca', '#9d174d'
+      ];
+
+      ctx.clearRect(0, 0, size, size);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate((state.dealerFeeAngle * Math.PI) / 180);
+
+      for (let i = 0; i < n; i++) {
+        // 상단(-90도, -PI/2)을 0번 섹터 중심으로 맞추기 위해 오프셋 적용
+        const startAngle = -Math.PI / 2 - sliceRad / 2 + i * sliceRad;
+        const endAngle = startAngle + sliceRad;
+        const isWinnerSlice = state.dealerFeeDone && names[i] === state.dealerFeeWinner;
+
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, r, startAngle, endAngle);
+        ctx.closePath();
+
+        ctx.fillStyle = isWinnerSlice ? '#f59e0b' : palette[i % palette.length];
+        ctx.fill();
+
+        ctx.lineWidth = isWinnerSlice ? 4 : 2;
+        ctx.strokeStyle = isWinnerSlice ? '#fef08a' : 'rgba(255,255,255,0.22)';
+        ctx.stroke();
+
+        ctx.save();
+        const midAngle = startAngle + sliceRad / 2;
+        ctx.rotate(midAngle);
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = isWinnerSlice ? '#060a13' : '#ffffff';
+        ctx.font = n > 8 ? 'bold 14px sans-serif' : 'bold 16px sans-serif';
+        const label = names[i].length > 5 ? names[i].slice(0, 5) : names[i];
+        ctx.fillText(label, r - 16, 0);
+        ctx.restore();
+      }
+
+      // 중앙 캡
+      ctx.beginPath();
+      ctx.arc(0, 0, 28, 0, Math.PI * 2);
+      ctx.fillStyle = '#090d16';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#fbbf24';
+      ctx.stroke();
+
+      ctx.fillStyle = '#fcd34d';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('HOLIC', 0, 0);
+
+      ctx.restore();
+    }
+
+    function launchFireworksEffect() {
+      const canvas = document.getElementById('fireworkCanvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      canvas.width = canvas.offsetWidth || 360;
+      canvas.height = canvas.offsetHeight || 380;
+
+      const colors = ['#fbbf24', '#34d399', '#f472b6', '#38bdf8', '#fde047', '#fb7185'];
+      const particles = [];
+
+      function spawnBurst(bx, by, count) {
+        for (let i = 0; i < count; i++) {
+          const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.25;
+          const speed = 2.2 + Math.random() * 4.8;
+          particles.push({
+            x: bx,
+            y: by,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            alpha: 1,
+            decay: 0.016 + Math.random() * 0.014,
+            size: 2.5 + Math.random() * 3.2,
+            color: colors[Math.floor(Math.random() * colors.length)]
+          });
+        }
+      }
+
+      const w = canvas.width;
+      const h = canvas.height;
+      spawnBurst(w * 0.22, h * 0.28, 34);
+      spawnBurst(w * 0.78, h * 0.28, 34);
+      spawnBurst(w * 0.5, h * 0.2, 42);
+      setTimeout(() => {
+        if (document.getElementById('fireworkCanvas')) {
+          spawnBurst(w * 0.3, h * 0.48, 28);
+          spawnBurst(w * 0.7, h * 0.45, 28);
+        }
+      }, 280);
+
+      if (fireworkRafId) cancelAnimationFrame(fireworkRafId);
+
+      function stepFireworks() {
+        const c = document.getElementById('fireworkCanvas');
+        if (!c) {
+          fireworkRafId = null;
+          return;
+        }
+        ctx.clearRect(0, 0, c.width, c.height);
+
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const p = particles[i];
+          p.x += p.vx;
+          p.y += p.vy;
+          p.vy += 0.09; // 중력
+          p.vx *= 0.985;
+          p.alpha -= p.decay;
+
+          if (p.alpha <= 0) {
+            particles.splice(i, 1);
+            continue;
+          }
+
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, p.alpha);
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          ctx.fillStyle = p.color;
+          ctx.fill();
+          ctx.restore();
+        }
+
+        if (particles.length > 0) {
+          fireworkRafId = requestAnimationFrame(stepFireworks);
+        } else {
+          fireworkRafId = null;
+        }
+      }
+
+      fireworkRafId = requestAnimationFrame(stepFireworks);
+    }
+
+    function startDealerFeeRoulette() {
       if (state.isDrawingDealerFee) return;
       const elig = getEligibleDealerFee();
       if (elig.length < 1) {
@@ -249,39 +427,66 @@
         return;
       }
 
-      clearInterval(feeTimer);
-      clearTimeout(window.__feeStop);
+      stopRouletteAnimations();
 
-      const finalWinner = elig[Math.floor(Math.random() * elig.length)];
+      const candidates = elig.slice();
+      const n = candidates.length;
+      const sliceDeg = 360 / n;
+      const winnerIndex = Math.floor(Math.random() * n);
+      const winnerName = candidates[winnerIndex];
+
+      // 상단(0도 기준)에 winnerIndex 섹터가 오도록 목표 각도 계산 (약 2.6초 동안 6바퀴 회전)
+      const currentMod = ((state.dealerFeeAngle % 360) + 360) % 360;
+      const targetSectorAngle = ((-winnerIndex * sliceDeg) % 360 + 360) % 360;
+      let deltaToTarget = (targetSectorAngle - currentMod + 360) % 360;
+      if (deltaToTarget < 15) deltaToTarget += 360;
+      const extraSpins = 360 * 6;
+      const startAngle = state.dealerFeeAngle;
+      const endAngle = startAngle + extraSpins + deltaToTarget;
+
+      state.dealerFeeCandidates = candidates;
+      state.dealerFeeWinner = winnerName;
       state.isDrawingDealerFee = true;
       state.dealerFeeDone = false;
-      state.dealerFeeWinner = '';
-      state.dealerFeeRollingName = elig[0];
+      state.dealerFeeWinCelebration = false;
+      state.showDealerFeeModal = true;
       render();
+      drawWheelCanvas();
 
-      let stepCount = 0;
-      const totalSteps = 22;
+      const duration = 2600; // 2.6초 원형 룰렛 회전
+      const startTime = performance.now();
 
-      const scheduleTick = (delay) => {
-        window.__feeStop = setTimeout(() => {
-          stepCount++;
-          if (stepCount >= totalSteps) {
-            state.isDrawingDealerFee = false;
-            state.dealerFeeWinner = finalWinner;
-            state.dealerFeeRollingName = finalWinner;
-            state.dealerFeeDone = true;
-            render();
-            return;
-          }
-          const pick = elig[Math.floor(Math.random() * elig.length)];
-          state.dealerFeeRollingName = pick;
+      function animateWheel(now) {
+        const elapsed = now - startTime;
+        const progress = Math.min(1, elapsed / duration);
+        // 부드러운 감속 (easeOutCubic)
+        const eased = 1 - Math.pow(1 - progress, 3);
+        state.dealerFeeAngle = startAngle + (endAngle - startAngle) * eased;
+        drawWheelCanvas();
+
+        if (progress < 1) {
+          rouletteRafId = requestAnimationFrame(animateWheel);
+        } else {
+          rouletteRafId = null;
+          state.dealerFeeAngle = endAngle;
+          state.isDrawingDealerFee = false;
+          state.dealerFeeDone = true;
+          state.dealerFeeWinCelebration = true;
           render();
-          const nextDelay = stepCount > totalSteps - 6 ? delay + 55 : delay;
-          scheduleTick(nextDelay);
-        }, delay);
-      };
+          drawWheelCanvas();
+          launchFireworksEffect();
+        }
+      }
 
-      scheduleTick(55);
+      rouletteRafId = requestAnimationFrame(animateWheel);
+    }
+
+    function closeDealerFeeModal() {
+      if (state.isDrawingDealerFee) return;
+      stopRouletteAnimations();
+      state.showDealerFeeModal = false;
+      state.dealerFeeWinCelebration = false;
+      render();
     }
 
     function runManjingSettlement() {
@@ -308,10 +513,7 @@
       const totalPlus = enriched.reduce((s, p) => s + p.plusAmount, 0);
       const totalLoss = enriched.reduce((s, p) => s + p.lossAmount, 0);
 
-      // 총 맨징 금액 = 총 손실 금액 - 총 플러스 금액
       const grossManjing = Math.max(0, totalLoss - totalPlus);
-
-      // 최종 맨징 금액 = 총 맨징 금액 - 오늘의 게임비 - 1~3등 상금 합계
       const netManjing = Math.max(0, grossManjing - gameFee - totalPrize);
 
       const rawItems = enriched.map(p => {
@@ -320,7 +522,6 @@
         return { ...p, ratio, settled };
       });
 
-      // 차액 보정 (손실이 있는 인원 기준)
       if (netManjing > 0 && totalLoss > 0) {
         const step = state.roundTo100 ? 100 : 1;
         let diff = netManjing - rawItems.reduce((s, it) => s + it.settled, 0);
@@ -571,7 +772,7 @@
       }
     }
 
-    // 1번 수정: 딜러가 6시 방향에 위치하고, 그 왼쪽(시계방향: 6시 -> 8시 -> 10시 -> 12시 -> 2시 -> 4시)부터 1번 시작
+    // 딜러 6시 방향, 왼쪽부터 1번 시계방향 배정
     function renderTable(seats) {
       if (!seats.length) {
         return '<div style="background:#0b3326;border:3px solid #2a2117;border-radius:28px;padding:24px 12px;text-align:center;margin:8px 0;">' +
@@ -581,9 +782,8 @@
           '</div>';
       }
       const n = seats.length;
-      const startAngle = Math.PI / 2; // 6시 방향 (화면 아래 중앙)
+      const startAngle = Math.PI / 2;
       const chips = seats.map((s, i) => {
-        // 6시(+PI/2)에서 왼쪽(시계방향, +각도)으로 진행
         const ang = startAngle + (2 * Math.PI * i) / n;
         const left = (50 + 35 * Math.cos(ang)).toFixed(1);
         const top = (50 + 34 * Math.sin(ang)).toFixed(1);
@@ -603,6 +803,42 @@
         '<div style="font-size:13px;font-weight:900;color:#fff;margin-top:2px;">딜러(6시): ' + state.dealerName + '</div>' +
         '<div style="font-size:10px;color:#a7f3d0;margin-top:2px;">딜러 왼쪽부터 1번 시계방향</div>' +
         '</div>' + chips + '</div></div>';
+    }
+
+    function renderDealerFeeModal() {
+      if (!state.showDealerFeeModal) return '';
+
+      return '<div id="feeModalBackdrop" data-act="closeFeeModal" style="position:fixed;inset:0;z-index:120;background:rgba(2,6,23,0.82);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px;">' +
+        '<div class="roulette-modal-pop" onclick="event.stopPropagation()" style="position:relative;width:100%;max-width:380px;background:linear-gradient(180deg,#111827 0%,#090d16 100%);border:2px solid rgba(251,191,36,0.65);border-radius:24px;padding:18px 14px;text-align:center;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,0.75);">' +
+        '<canvas id="fireworkCanvas" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:20;"></canvas>' +
+        '<div style="position:relative;z-index:10;">' +
+        '<div style="font-size:11px;font-weight:900;letter-spacing:1.4px;color:#fcd34d;">🎡 DEALER FEE ROULETTE</div>' +
+        '<div style="font-size:16px;font-weight:900;color:#fff;margin-top:2px;margin-bottom:10px;">' +
+        (state.isDrawingDealerFee ? '룰렛이 돌아가는 중...' : (state.dealerFeeDone ? '딜러비 추첨 결과!' : '딜러비 원형 룰렛')) +
+        '</div>' +
+
+        // 상단 포인터 + 원형 룰렛
+        '<div style="position:relative;width:254px;height:254px;margin:0 auto 12px auto;display:flex;align-items:center;justify-content:center;">' +
+        '<div style="position:absolute;top:-8px;left:50%;transform:translateX(-50%);z-index:15;width:0;height:0;border-left:13px solid transparent;border-right:13px solid transparent;border-top:24px solid #fbbf24;filter:drop-shadow(0 3px 6px rgba(0,0,0,0.7));"></div>' +
+        '<canvas id="rouletteWheelCanvas" width="246" height="246" style="width:246px;height:246px;border-radius:999px;box-shadow:0 0 28px rgba(251,191,36,0.28);"></canvas>' +
+        '</div>' +
+
+        (state.dealerFeeDone && !state.isDrawingDealerFee
+          ? '<div class="win-badge-pop" style="background:rgba(251,191,36,0.16);border:1.5px solid #fbbf24;border-radius:16px;padding:12px;margin-bottom:12px;">' +
+            '<span style="display:inline-block;background:#fbbf24;color:#060a13;font-size:11px;font-weight:900;padding:2px 10px;border-radius:999px;">🎉 당첨!</span>' +
+            '<div style="font-size:26px;font-weight:900;color:#ffffff;margin-top:6px;">' + state.dealerFeeWinner + '</div>' +
+            '<div style="font-size:11px;color:#fde68a;margin-top:2px;">창을 닫아도 당첨자 이름이 화면에 유지됩니다</div>' +
+            '</div>'
+          : '<div style="background:#060a13;border:1px solid #1e293b;border-radius:14px;padding:11px;margin-bottom:12px;font-size:12px;font-weight:800;color:#94a3b8;">' +
+            '대상 ' + state.dealerFeeCandidates.length + '명 중 1명 추첨 중...' +
+            '</div>') +
+
+        '<div style="display:flex;gap:8px;">' +
+        '<button type="button" data-act="drawFee" ' + (state.isDrawingDealerFee ? 'disabled' : '') + ' style="flex:1;height:44px;border-radius:12px;border:none;background:' + (state.isDrawingDealerFee ? '#334155' : '#fbbf24') + ';color:' + (state.isDrawingDealerFee ? '#94a3b8' : '#060a13') + ';font-size:13px;font-weight:900;cursor:pointer;">' +
+        (state.isDrawingDealerFee ? '추첨 중...' : '🔄 다시 돌리기') +
+        '</button>' +
+        '<button type="button" data-act="closeFeeModal" ' + (state.isDrawingDealerFee ? 'disabled' : '') + ' style="padding:0 16px;height:44px;border-radius:12px;border:1px solid #475569;background:#1e293b;color:#ffffff;font-size:13px;font-weight:900;cursor:pointer;">창 닫기</button>' +
+        '</div></div></div></div>';
     }
 
     function manBox(idAttr, valNum, widthStyle) {
@@ -659,13 +895,9 @@
             : '') +
           '</div>';
       } else if (state.activeTab === 'dealerFee') {
-        const displaySlotName = state.isDrawingDealerFee
-          ? (state.dealerFeeRollingName || '추첨 중...')
-          : (state.dealerFeeWinner || '대기 중');
-
         tabBody = '<div style="' + cardStyle + '">' +
           '<div style="font-size:14px;font-weight:900;color:#fff;">라운드 종료 딜러비 추첨 (1명)</div>' +
-          '<div style="font-size:11px;color:#94a3b8;margin-top:2px;margin-bottom:8px;">딜러(' + (state.dealerName || '미지정') + ') 및 고정 제외 인원 외 ' + elig.length + '명 중 랜덤 1명 당첨</div>' +
+          '<div style="font-size:11px;color:#94a3b8;margin-top:2px;margin-bottom:8px;">딜러(' + (state.dealerName || '미지정') + ') 및 고정 제외 인원 외 ' + elig.length + '명 중 원형 룰렛으로 1명 추첨</div>' +
           '<div style="background:#060a13;border:1px solid #1e293b;border-radius:12px;padding:10px;font-size:12px;margin-bottom:10px;">' +
           '<div style="display:flex;justify-content:space-between;margin-bottom:6px;"><span style="color:#94a3b8;">현재 딜러 (제외)</span><span style="font-weight:900;color:#fcd34d;">' + (state.dealerName || '없음') + '</span></div>' +
           '<div style="font-size:11px;color:#94a3b8;margin-bottom:4px;">고정 제외 멤버 ' + (state.isAdminUnlocked ? '(관리자 ON · 눌러서 편집)' : '(🔒 관리자에서 편집)') + '</div>' +
@@ -684,25 +916,22 @@
               }).join('') +
               '</div></div>'
             : '') +
-          '<div class="' + (state.isDrawingDealerFee ? 'roulette-active' : '') + '" style="background:linear-gradient(135deg,#111827,#060a13);border:2px solid ' + (state.dealerFeeDone ? '#fbbf24' : (state.isDrawingDealerFee ? '#34d399' : '#334155')) + ';border-radius:16px;padding:18px 12px;text-align:center;margin-bottom:10px;">' +
-          '<div style="font-size:11px;font-weight:900;letter-spacing:1.2px;color:' + (state.isDrawingDealerFee ? '#34d399' : '#fcd34d') + ';">' +
-          (state.isDrawingDealerFee ? '⚡ 딜러비 추첨 스핀 중...' : (state.dealerFeeDone ? '🎉 오늘의 딜러비 당첨자' : '🎰 DEALER FEE ROULETTE')) +
-          '</div>' +
-          '<div style="font-size:28px;font-weight:900;color:#ffffff;margin-top:6px;min-height:38px;display:flex;align-items:center;justify-content:center;">' + displaySlotName + '</div>' +
-          (state.dealerFeeDone
-            ? '<div style="font-size:11px;color:#fde68a;margin-top:4px;">당첨 확정 · 다시 추첨하려면 아래 버튼을 눌러주세요</div>'
-            : '<div style="font-size:11px;color:#94a3b8;margin-top:4px;">후보 ' + elig.length + '명 중 단 1명 선정</div>') +
-          '</div>' +
-          '<div style="display:flex;gap:8px;">' +
-          '<button type="button" data-act="drawFee" ' + (state.isDrawingDealerFee ? 'disabled' : '') + ' style="flex:1;height:46px;border-radius:12px;border:none;background:' + (state.isDrawingDealerFee ? '#475569' : '#fbbf24') + ';color:#060a13;font-size:13px;font-weight:900;cursor:pointer;">' +
-          (state.isDrawingDealerFee ? '추첨 진행 중...' : (state.dealerFeeDone ? '🔄 다시 추첨하기 (1명)' : '🎟️ 딜러비 1명 추첨 시작')) +
-          '</button>' +
-          (state.dealerFeeDone && !state.isDrawingDealerFee
-            ? '<button type="button" data-act="resetFee" style="padding:0 14px;height:46px;border-radius:12px;border:1px solid #334155;background:#1e293b;color:#fff;font-size:12px;font-weight:900;cursor:pointer;">초기화</button>'
+          (state.dealerFeeDone && state.dealerFeeWinner
+            ? '<div style="background:linear-gradient(135deg,rgba(251,191,36,0.18),rgba(16,185,129,0.12));border:1.5px solid #fbbf24;border-radius:16px;padding:14px;text-align:center;margin-bottom:10px;">' +
+              '<div style="display:flex;align-items:center;justify-content:center;gap:6px;">' +
+              '<span style="background:#fbbf24;color:#060a13;font-size:10px;font-weight:900;padding:2px 8px;border-radius:999px;">당첨</span>' +
+              '<span style="font-size:12px;font-weight:900;color:#fde68a;">딜러비 당첨자</span>' +
+              '</div>' +
+              '<div style="font-size:26px;font-weight:900;color:#ffffff;margin-top:6px;">' + state.dealerFeeWinner + '</div>' +
+              '<div style="display:flex;gap:8px;margin-top:10px;">' +
+              '<button type="button" data-act="openFeeModal" style="flex:1;height:38px;border-radius:10px;border:1px solid rgba(251,191,36,0.5);background:#060a13;color:#fde68a;font-size:12px;font-weight:800;cursor:pointer;">🎡 룰렛 다시 보기</button>' +
+              '<button type="button" data-act="resetFee" style="padding:0 12px;height:38px;border-radius:10px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;font-size:12px;font-weight:800;cursor:pointer;">초기화</button>' +
+              '</div></div>'
             : '') +
-          '</div></div>';
+          '<button type="button" data-act="drawFee" style="width:100%;height:46px;border-radius:12px;border:none;background:#fbbf24;color:#060a13;font-size:13px;font-weight:900;cursor:pointer;">' +
+          (state.dealerFeeDone ? '🎡 딜러비 룰렛 다시 추첨하기' : '🎡 딜러비 추첨 시작') +
+          '</button></div>';
       } else {
-        // 3번 수정: 맨징 탭
         const r = state.settlementResult;
         const entryRows = state.playerEntries.map((p, idx) => {
           const isPlus = p.sign === '+';
@@ -808,7 +1037,8 @@
       }
 
       document.getElementById('app').innerHTML =
-        (state.toast ? '<div style="position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:99;background:#1e293b;color:#fde047;border:1px solid #fbbf24;padding:7px 14px;border-radius:999px;font-size:12px;font-weight:800;">' + state.toast + '</div>' : '') +
+        (state.toast ? '<div style="position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:150;background:#1e293b;color:#fde047;border:1px solid #fbbf24;padding:7px 14px;border-radius:999px;font-size:12px;font-weight:800;">' + state.toast + '</div>' : '') +
+        renderDealerFeeModal() +
         '<div style="' + cardStyle + 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;">' +
         '<div style="display:flex;align-items:center;gap:10px;min-width:0;">' +
         '<img src="icon.png" alt="Holic" onerror="this.style.display=\'none\'" style="width:42px;height:42px;border-radius:10px;object-fit:cover;border:1px solid #fbbf24;flex-shrink:0;" />' +
@@ -850,6 +1080,9 @@
         tabBody;
 
       bind();
+      if (state.showDealerFeeModal) {
+        drawWheelCanvas();
+      }
     }
 
     function bind() {
@@ -942,13 +1175,26 @@
           } else if (act === 'drawSeats') {
             drawSeats();
           } else if (act === 'drawFee') {
-            startDealerFeeDraw();
+            startDealerFeeRoulette();
+          } else if (act === 'openFeeModal') {
+            if (!state.dealerFeeCandidates.length) {
+              state.dealerFeeCandidates = getEligibleDealerFee();
+            }
+            state.showDealerFeeModal = true;
+            render();
+            if (state.dealerFeeDone) {
+              launchFireworksEffect();
+            }
+          } else if (act === 'closeFeeModal') {
+            closeDealerFeeModal();
           } else if (act === 'resetFee') {
-            clearTimeout(window.__feeStop);
+            stopRouletteAnimations();
             state.isDrawingDealerFee = false;
+            state.showDealerFeeModal = false;
             state.dealerFeeWinner = '';
-            state.dealerFeeRollingName = '';
+            state.dealerFeeCandidates = [];
             state.dealerFeeDone = false;
+            state.dealerFeeWinCelebration = false;
             render();
           } else if (act === 'toggleR100') {
             state.roundTo100 = !state.roundTo100;
