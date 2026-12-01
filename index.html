@@ -29,19 +29,11 @@
       65% { transform: scale(1.08); opacity: 1; }
       100% { transform: scale(1); opacity: 1; }
     }
-    @keyframes tenseShake {
-      0%, 100% { transform: translateX(0); }
-      25% { transform: translateX(-3px) rotate(-0.6deg); }
-      75% { transform: translateX(3px) rotate(0.6deg); }
-    }
     .roulette-modal-pop {
       animation: modalPop 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
     }
     .win-badge-pop {
       animation: winBounce 0.36s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-    }
-    .tense-box {
-      animation: tenseShake 0.14s infinite;
     }
   </style>
 </head>
@@ -100,7 +92,7 @@
       dealerFeeAngle: 0,
       pointerKickDeg: 0,
       roulettePhaseText: '',
-      isTensePhase: false,
+      isNearFinish: false,
       isDrawingDealerFee: false,
       showDealerFeeModal: false,
       dealerFeeWinCelebration: false,
@@ -427,31 +419,13 @@
       fireworkRafId = requestAnimationFrame(stepFireworks);
     }
 
-    // 6.5초 긴박감 & 쫄깃한 막판 스텝 감속 커브
-    function tenseRouletteCurve(t) {
+    // 멈춤이나 진동 없이 정방향으로만 서서히 감속하며 화살표에 다가가는 단조 증가 커브
+    function smoothApproachCurve(t) {
       // t: 0 ~ 1
-      // 0.00 ~ 0.20: 빠른 가속 (easeInQuad)
-      // 0.20 ~ 0.58: 고속 질주
-      // 0.58 ~ 0.88: 급격한 감속 (easeOutQuart)
-      // 0.88 ~ 1.00: 초저속 '쫄깃' 구간 (미세한 리듬 흔들림 포함)
-      if (t < 0.2) {
-        const u = t / 0.2;
-        return 0.14 * (u * u);
-      }
-      if (t < 0.58) {
-        const u = (t - 0.2) / 0.38;
-        return 0.14 + 0.50 * u;
-      }
-      if (t < 0.88) {
-        const u = (t - 0.58) / 0.30;
-        const eased = 1 - Math.pow(1 - u, 4);
-        return 0.64 + 0.31 * eased;
-      }
-      const u = (t - 0.88) / 0.12;
-      const baseEnd = 0.95 + 0.05 * (1 - Math.pow(1 - u, 2));
-      // 막판 당첨 섹터 진입 전후 아슬아슬한 미세 스텝(진폭은 1.0에서 0으로 수렴)
-      const jitter = Math.sin(u * Math.PI * 5) * 0.006 * (1 - u);
-      return Math.min(1, Math.max(0, baseEnd + jitter));
+      // 초반~중반(0 ~ 0.35)은 속도가 완만히 붙고, 이후(0.35 ~ 1.0) 끝까지 부드럽게 줄어들며 멈춤
+      const p = 2.6;
+      const g = (x) => Math.pow(x, p);
+      return g(t) / (g(t) + g(1 - t));
     }
 
     function startDealerFeeRoulette() {
@@ -473,8 +447,8 @@
       const currentMod = ((state.dealerFeeAngle % 360) + 360) % 360;
       const targetSectorAngle = ((-winnerIndex * sliceDeg) % 360 + 360) % 360;
       let deltaToTarget = (targetSectorAngle - currentMod + 360) % 360;
-      if (deltaToTarget < 20) deltaToTarget += 360;
-      const extraSpins = 360 * 11; // 6.5초 동안 11바퀴 이상 박진감 있게 회전
+      if (deltaToTarget < 25) deltaToTarget += 360;
+      const extraSpins = 360 * 9;
       const startAngle = state.dealerFeeAngle;
       const endAngle = startAngle + extraSpins + deltaToTarget;
 
@@ -483,8 +457,8 @@
       state.dealerFeeCandidates = candidates;
       state.dealerFeeWinner = winnerName;
       state.pointerKickDeg = 0;
-      state.roulettePhaseText = '🔥 룰렛 풀가동! 빠르게 회전 중...';
-      state.isTensePhase = false;
+      state.roulettePhaseText = '룰렛 회전 시작...';
+      state.isNearFinish = false;
       state.isDrawingDealerFee = true;
       state.dealerFeeDone = false;
       state.dealerFeeWinCelebration = false;
@@ -492,37 +466,36 @@
       render();
       drawWheelCanvas();
 
-      const duration = 6500; // 약 6.5초
+      const duration = 6500;
       const startTime = performance.now();
 
       function animateWheel(now) {
         const elapsed = now - startTime;
         const progress = Math.min(1, elapsed / duration);
-        const curved = tenseRouletteCurve(progress);
+        const curved = smoothApproachCurve(progress);
         const nextAngle = startAngle + (endAngle - startAngle) * curved;
 
-        // 경계를 넘을 때마다 포인터 틱 모션
         const curSliceIdx = Math.floor(nextAngle / sliceDeg);
         if (curSliceIdx !== lastSliceIdx) {
           lastSliceIdx = curSliceIdx;
-          state.pointerKickDeg = -28;
+          state.pointerKickDeg = -24;
         } else {
-          state.pointerKickDeg *= 0.72;
+          state.pointerKickDeg *= 0.74;
         }
 
         state.dealerFeeAngle = nextAngle;
 
         let phaseChanged = false;
         const nextPhase = progress < 0.45
-          ? '🔥 룰렛 가속 스핀 중...'
+          ? '룰렛이 돌아가는 중...'
           : (progress < 0.78
-              ? '⚡ 속도가 줄어드는 중... 누구?!'
-              : '😰 당첨 칸 접근 중... 쫄깃쫄깃!');
-        const nextTense = progress >= 0.78;
+              ? '서서히 속도가 줄어드는 중...'
+              : '화살표에 다가가는 중...');
+        const nextNear = progress >= 0.78;
 
-        if (nextPhase !== state.roulettePhaseText || nextTense !== state.isTensePhase) {
+        if (nextPhase !== state.roulettePhaseText || nextNear !== state.isNearFinish) {
           state.roulettePhaseText = nextPhase;
-          state.isTensePhase = nextTense;
+          state.isNearFinish = nextNear;
           phaseChanged = true;
         }
 
@@ -543,7 +516,7 @@
           state.dealerFeeAngle = endAngle;
           state.pointerKickDeg = 0;
           state.isDrawingDealerFee = false;
-          state.isTensePhase = false;
+          state.isNearFinish = false;
           state.roulettePhaseText = '';
           state.dealerFeeDone = true;
           state.dealerFeeWinCelebration = true;
@@ -883,7 +856,7 @@
       if (!state.showDealerFeeModal) return '';
 
       return '<div id="feeModalBackdrop" data-act="closeFeeModal" style="position:fixed;inset:0;z-index:120;background:rgba(2,6,23,0.84);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px;">' +
-        '<div class="roulette-modal-pop" onclick="event.stopPropagation()" style="position:relative;width:100%;max-width:380px;background:linear-gradient(180deg,#111827 0%,#090d16 100%);border:2px solid ' + (state.isTensePhase ? '#fb7185' : 'rgba(251,191,36,0.65)') + ';border-radius:24px;padding:18px 14px;text-align:center;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,0.8);">' +
+        '<div class="roulette-modal-pop" onclick="event.stopPropagation()" style="position:relative;width:100%;max-width:380px;background:linear-gradient(180deg,#111827 0%,#090d16 100%);border:2px solid ' + (state.isNearFinish ? '#fbbf24' : 'rgba(251,191,36,0.55)') + ';border-radius:24px;padding:18px 14px;text-align:center;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,0.8);">' +
         '<canvas id="fireworkCanvas" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:20;"></canvas>' +
         '<div style="position:relative;z-index:10;">' +
         '<div style="font-size:11px;font-weight:900;letter-spacing:1.4px;color:#fcd34d;">🎡 DEALER FEE ROULETTE</div>' +
@@ -902,7 +875,7 @@
             '<div style="font-size:26px;font-weight:900;color:#ffffff;margin-top:6px;">' + state.dealerFeeWinner + '</div>' +
             '<div style="font-size:11px;color:#fde68a;margin-top:2px;">창을 닫아도 당첨자 이름이 화면에 유지됩니다</div>' +
             '</div>'
-          : '<div class="' + (state.isTensePhase ? 'tense-box' : '') + '" style="background:' + (state.isTensePhase ? 'rgba(244,63,94,0.16)' : '#060a13') + ';border:1px solid ' + (state.isTensePhase ? '#fb7185' : '#1e293b') + ';border-radius:14px;padding:11px;margin-bottom:12px;font-size:12px;font-weight:900;color:' + (state.isTensePhase ? '#fecdd3' : '#fde68a') + ';">' +
+          : '<div style="background:' + (state.isNearFinish ? 'rgba(251,191,36,0.14)' : '#060a13') + ';border:1px solid ' + (state.isNearFinish ? '#fbbf24' : '#1e293b') + ';border-radius:14px;padding:11px;margin-bottom:12px;font-size:12px;font-weight:900;color:#fde68a;">' +
             (state.roulettePhaseText || ('대상 ' + state.dealerFeeCandidates.length + '명 중 1명 추첨 중...')) +
             '</div>') +
 
