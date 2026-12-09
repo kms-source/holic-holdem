@@ -125,7 +125,6 @@
 
     function buildWheelSlices(elig) {
       if (!elig.length) return [];
-      // 10명 이하일 때 인원수의 2배수로 칸을 좁게 분할해 아슬아슬한 연출 강화
       return elig.length <= 10 ? [...elig, ...elig] : elig.slice();
     }
 
@@ -296,7 +295,6 @@
 
       ctx.clearRect(0, 0, size, size);
 
-      // 외곽 메탈 테두리
       ctx.beginPath();
       ctx.arc(cx, cy, r + 8, 0, Math.PI * 2);
       ctx.fillStyle = '#1e293b';
@@ -339,7 +337,6 @@
         ctx.restore();
       }
 
-      // 칸 경계마다 걸침 핀(못) 표시 — 상단 포인터 아래를 스쳐 지나가는 아슬아슬한 시각 기준점
       for (let i = 0; i < n; i++) {
         const borderAngle = -Math.PI / 2 - sliceRad / 2 + i * sliceRad;
         const px = Math.cos(borderAngle) * (r + 1);
@@ -353,7 +350,6 @@
         ctx.stroke();
       }
 
-      // 중앙 캡
       ctx.beginPath();
       ctx.arc(0, 0, 26, 0, Math.PI * 2);
       ctx.fillStyle = '#090d16';
@@ -452,14 +448,10 @@
       fireworkRafId = requestAnimationFrame(stepFireworks);
     }
 
-    // 총 10초 C1 연속 감속 커브 (막판 튕김/재가속 없이 순수하게 감속)
-    // - 0~3초(0.0~0.3): 빠른 등속 회전 (v = 1.00)
-    // - 3~7초(0.3~0.7): 서서히 감속 (v: 1.00 -> 0.15)
-    // - 7~10초(0.7~1.0): 멈출 듯 말 듯 극저속 접근 (v: 0.15 -> 0.00)
     function tenSecondSmoothCurve(t) {
       const I1 = 0.3;
-      const I2 = 0.4 * (0.15 + 0.85 / 3); // 0.1733333333...
-      const I3 = 0.3 * 0.05;              // 0.015
+      const I2 = 0.4 * (0.15 + 0.85 / 3);
+      const I3 = 0.3 * 0.05;
       const total = I1 + I2 + I3;
 
       if (t <= 0.3) {
@@ -491,7 +483,6 @@
       const winnerSliceIdx = Math.floor(Math.random() * n);
       const winnerName = slices[winnerSliceIdx];
 
-      // 칸 내부에서 경계 가까이 아슬아슬하게 멈추는 랜덤 위치 오프셋 (±32% 이내)
       const suspenseOffset = (Math.random() * 0.64 - 0.32) * sliceDeg;
 
       const currentMod = ((state.dealerFeeAngle % 360) + 360) % 360;
@@ -522,7 +513,6 @@
         const curved = tenSecondSmoothCurve(progress);
         state.dealerFeeAngle = startAngle + (endAngle - startAngle) * curved;
 
-        // 회전 도중 DOM 재렌더링 없이 캔버스만 직접 그려 깜빡임 및 튕김 제거
         drawWheelCanvas();
 
         if (progress < 1) {
@@ -581,24 +571,48 @@
         .slice()
         .sort((a, b) => b.signedAmount - a.signedAmount);
 
-      const medalDefs = [
-        { rank: 1, medal: '🥇', label: '1등', prize: prize1 },
-        { rank: 2, medal: '🥈', label: '2등', prize: prize2 },
-        { rank: 3, medal: '🥉', label: '3등', prize: prize3 }
-      ];
-
-      // 1~3등 중 상금을 입력한 구간(prize > 0)까지만 상위 순위 순서대로 지급
+      // 공동 순위(동점) 처리 포함 상금 분배 (1~3등 중 상금이 입력된 구간까지만 지급)
+      const prizeSlots = [prize1, prize2, prize3];
+      const medals = ['🥇', '🥈', '🥉'];
       const topPrizeWinners = [];
-      for (let i = 0; i < medalDefs.length; i++) {
-        const def = medalDefs[i];
-        const player = rankedPlayers[i];
-        if (def.prize > 0 && player) {
-          topPrizeWinners.push({
-            ...def,
-            name: player.name,
-            signedAmount: player.signedAmount
+
+      let pos = 0;
+      while (pos < 3 && pos < rankedPlayers.length) {
+        const currentScore = rankedPlayers[pos].signedAmount;
+        const tiedGroup = [];
+        let scan = pos;
+        while (scan < rankedPlayers.length && rankedPlayers[scan].signedAmount === currentScore) {
+          tiedGroup.push(rankedPlayers[scan]);
+          scan++;
+        }
+
+        const count = tiedGroup.length;
+        const endSlot = Math.min(2, pos + count - 1);
+        let pooledPrize = 0;
+        for (let s = pos; s <= endSlot; s++) {
+          pooledPrize += prizeSlots[s];
+        }
+
+        if (pooledPrize > 0) {
+          const eachPrize = roundAmt(pooledPrize / count, state.roundTo100);
+          const rankNum = pos + 1;
+          const label = count > 1 ? ('공동 ' + rankNum + '등') : (rankNum + '등');
+          const medal = medals[pos] || '🏅';
+
+          tiedGroup.forEach(player => {
+            topPrizeWinners.push({
+              rank: rankNum,
+              isTie: count > 1,
+              medal,
+              label,
+              name: player.name,
+              signedAmount: player.signedAmount,
+              prize: eachPrize
+            });
           });
         }
+
+        pos += count;
       }
 
       const totalPrize = topPrizeWinners.reduce((s, w) => s + w.prize, 0);
@@ -841,7 +855,7 @@
         curY += 62;
       }
 
-      // 오늘의 상금 (메달 + 1등/2등/3등 표기)
+      // 오늘의 상금 (메달 + 순위/공동순위 표기)
       ctx.fillStyle = '#fde68a';
       ctx.font = 'bold 22px sans-serif';
       ctx.fillText('오늘의 상금', 56, curY);
@@ -971,7 +985,6 @@
         (state.dealerFeeDone && !state.isDrawingDealerFee ? '딜러비 추첨 결과!' : '딜러비 원형 룰렛') +
         '</div>' +
 
-        // 상단 고정 걸침 표시 (포인터 + 기준 바)
         '<div style="position:relative;width:270px;height:270px;margin:0 auto 14px auto;display:flex;align-items:center;justify-content:center;">' +
         '<div style="position:absolute;top:-12px;left:50%;transform:translateX(-50%);z-index:16;display:flex;flex-direction:column;align-items:center;pointer-events:none;">' +
         '<div style="width:14px;height:14px;border-radius:999px;background:#fbbf24;border:2px solid #090d16;box-shadow:0 2px 6px rgba(0,0,0,0.6);margin-bottom:-4px;"></div>' +
@@ -1174,7 +1187,6 @@
             '</div>';
         }
 
-        // 입력란 순서: 1. 오늘의 상금 -> 2. 참석 인원 최종금액 -> 3. 오늘의 게임비
         tabBody = '<div style="' + cardStyle + '">' +
           '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">' +
           '<span style="font-size:14px;font-weight:900;color:#fcd34d;">오늘의 상금</span>' +
