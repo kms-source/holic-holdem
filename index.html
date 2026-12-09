@@ -86,11 +86,11 @@
       dealerName: '',
       seatAssignments: [],
 
-      // 딜러비 추첨 (원형 룰렛 모달 + 1명 추첨)
+      // 딜러비 추첨 (원형 룰렛 모달 + 2배수 칸 + 1명 추첨)
       dealerFeeWinner: '',
-      dealerFeeCandidates: [],
+      dealerFeeWinnerSliceIdx: -1,
+      dealerFeeSlices: [],
       dealerFeeAngle: 0,
-      pointerKickDeg: 0,
       isDrawingDealerFee: false,
       showDealerFeeModal: false,
       dealerFeeWinCelebration: false,
@@ -121,6 +121,12 @@
 
     function getEligibleDealerFee() {
       return getAttendees().filter(n => n !== state.dealerName && !state.excludedDealerFeeMembers.includes(n));
+    }
+
+    function buildWheelSlices(elig) {
+      if (!elig.length) return [];
+      // 10명 이하일 때 인원수의 2배수로 칸을 좁게 분할해 아슬아슬한 연출 강화
+      return elig.length <= 10 ? [...elig, ...elig] : elig.slice();
     }
 
     function syncPlayerEntries(force) {
@@ -221,7 +227,8 @@
         const elig = getEligibleDealerFee();
         if (!elig.includes(state.dealerFeeWinner)) {
           state.dealerFeeWinner = '';
-          state.dealerFeeCandidates = [];
+          state.dealerFeeWinnerSliceIdx = -1;
+          state.dealerFeeSlices = [];
           state.dealerFeeDone = false;
           state.showDealerFeeModal = false;
         }
@@ -250,7 +257,8 @@
         ...others.map((name, idx) => ({ label: (idx + 1) + '번', name, isDealer: false }))
       ];
       state.dealerFeeWinner = '';
-      state.dealerFeeCandidates = [];
+      state.dealerFeeWinnerSliceIdx = -1;
+      state.dealerFeeSlices = [];
       state.dealerFeeDone = false;
       state.showDealerFeeModal = false;
       render();
@@ -269,23 +277,34 @@
 
     function drawWheelCanvas() {
       const canvas = document.getElementById('rouletteWheelCanvas');
-      const names = state.dealerFeeCandidates;
-      if (!canvas || !names || !names.length) return;
+      const slices = state.dealerFeeSlices;
+      if (!canvas || !slices || !slices.length) return;
 
       const ctx = canvas.getContext('2d');
       const size = canvas.width;
       const cx = size / 2;
       const cy = size / 2;
-      const r = size / 2 - 8;
-      const n = names.length;
+      const r = size / 2 - 12;
+      const n = slices.length;
       const sliceRad = (2 * Math.PI) / n;
 
       const palette = [
         '#0f766e', '#1d4ed8', '#7e22ce', '#be123c',
-        '#b45309', '#047857', '#4338ca', '#9d174d'
+        '#b45309', '#047857', '#4338ca', '#9d174d',
+        '#0e7490', '#6d28d9'
       ];
 
       ctx.clearRect(0, 0, size, size);
+
+      // 외곽 메탈 테두리
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + 8, 0, Math.PI * 2);
+      ctx.fillStyle = '#1e293b';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(251,191,36,0.75)';
+      ctx.stroke();
+
       ctx.save();
       ctx.translate(cx, cy);
       ctx.rotate((state.dealerFeeAngle * Math.PI) / 180);
@@ -293,7 +312,7 @@
       for (let i = 0; i < n; i++) {
         const startAngle = -Math.PI / 2 - sliceRad / 2 + i * sliceRad;
         const endAngle = startAngle + sliceRad;
-        const isWinnerSlice = state.dealerFeeDone && names[i] === state.dealerFeeWinner;
+        const isWinnerSlice = state.dealerFeeDone && i === state.dealerFeeWinnerSliceIdx;
 
         ctx.beginPath();
         ctx.moveTo(0, 0);
@@ -303,8 +322,8 @@
         ctx.fillStyle = isWinnerSlice ? '#f59e0b' : palette[i % palette.length];
         ctx.fill();
 
-        ctx.lineWidth = isWinnerSlice ? 4 : 2;
-        ctx.strokeStyle = isWinnerSlice ? '#fef08a' : 'rgba(255,255,255,0.22)';
+        ctx.lineWidth = isWinnerSlice ? 3.5 : 1.5;
+        ctx.strokeStyle = isWinnerSlice ? '#fef08a' : 'rgba(255,255,255,0.28)';
         ctx.stroke();
 
         ctx.save();
@@ -313,14 +332,30 @@
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = isWinnerSlice ? '#060a13' : '#ffffff';
-        ctx.font = n > 8 ? 'bold 14px sans-serif' : 'bold 16px sans-serif';
-        const label = names[i].length > 5 ? names[i].slice(0, 5) : names[i];
-        ctx.fillText(label, r - 16, 0);
+        const fontSize = n >= 16 ? 11 : (n >= 12 ? 12 : (n >= 8 ? 14 : 15));
+        ctx.font = 'bold ' + fontSize + 'px sans-serif';
+        const label = slices[i].length > 5 ? slices[i].slice(0, 5) : slices[i];
+        ctx.fillText(label, r - 14, 0);
         ctx.restore();
       }
 
+      // 칸 경계마다 걸침 핀(못) 표시 — 상단 포인터 아래를 스쳐 지나가는 아슬아슬한 시각 기준점
+      for (let i = 0; i < n; i++) {
+        const borderAngle = -Math.PI / 2 - sliceRad / 2 + i * sliceRad;
+        const px = Math.cos(borderAngle) * (r + 1);
+        const py = Math.sin(borderAngle) * (r + 1);
+        ctx.beginPath();
+        ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = '#fde68a';
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = '#090d16';
+        ctx.stroke();
+      }
+
+      // 중앙 캡
       ctx.beginPath();
-      ctx.arc(0, 0, 28, 0, Math.PI * 2);
+      ctx.arc(0, 0, 26, 0, Math.PI * 2);
       ctx.fillStyle = '#090d16';
       ctx.fill();
       ctx.lineWidth = 3;
@@ -328,7 +363,7 @@
       ctx.stroke();
 
       ctx.fillStyle = '#fcd34d';
-      ctx.font = 'bold 11px sans-serif';
+      ctx.font = 'bold 10px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('HOLIC', 0, 0);
@@ -417,22 +452,27 @@
       fireworkRafId = requestAnimationFrame(stepFireworks);
     }
 
-    function tenSecondRouletteCurve(t) {
+    // 총 10초 C1 연속 감속 커브 (막판 튕김/재가속 없이 순수하게 감속)
+    // - 0~3초(0.0~0.3): 빠른 등속 회전 (v = 1.00)
+    // - 3~7초(0.3~0.7): 서서히 감속 (v: 1.00 -> 0.15)
+    // - 7~10초(0.7~1.0): 멈출 듯 말 듯 극저속 접근 (v: 0.15 -> 0.00)
+    function tenSecondSmoothCurve(t) {
+      const I1 = 0.3;
+      const I2 = 0.4 * (0.15 + 0.85 / 3); // 0.1733333333...
+      const I3 = 0.3 * 0.05;              // 0.015
+      const total = I1 + I2 + I3;
+
       if (t <= 0.3) {
-        const u = t / 0.3;
-        return 0.54 * u;
+        return t / total;
       }
       if (t <= 0.7) {
         const u = (t - 0.3) / 0.4;
-        const h00 = 2 * u * u * u - 3 * u * u + 1;
-        const h10 = u * u * u - 2 * u * u + u;
-        const h01 = -2 * u * u * u + 3 * u * u;
-        const h11 = u * u * u - u * u;
-        return 0.54 + 0.36 * (h00 * 0 + h10 * 1.6 + h01 * 1 + h11 * 0.13);
+        const area2 = 0.4 * (0.15 * u + (0.85 / 3) * (1 - Math.pow(1 - u, 3)));
+        return (I1 + area2) / total;
       }
-      const u = (t - 0.7) / 0.3;
-      const easeOut = 1 - Math.pow(1 - u, 3.2);
-      return 0.90 + 0.10 * easeOut;
+      const w = Math.min(1, (t - 0.7) / 0.3);
+      const area3 = I3 * (1 - Math.pow(1 - w, 3));
+      return (I1 + I2 + area3) / total;
     }
 
     function startDealerFeeRoulette() {
@@ -445,25 +485,27 @@
 
       stopRouletteAnimations();
 
-      const candidates = elig.slice();
-      const n = candidates.length;
+      const slices = buildWheelSlices(elig);
+      const n = slices.length;
       const sliceDeg = 360 / n;
-      const winnerIndex = Math.floor(Math.random() * n);
-      const winnerName = candidates[winnerIndex];
+      const winnerSliceIdx = Math.floor(Math.random() * n);
+      const winnerName = slices[winnerSliceIdx];
+
+      // 칸 내부에서 경계 가까이 아슬아슬하게 멈추는 랜덤 위치 오프셋 (±32% 이내)
+      const suspenseOffset = (Math.random() * 0.64 - 0.32) * sliceDeg;
 
       const currentMod = ((state.dealerFeeAngle % 360) + 360) % 360;
-      const targetSectorAngle = ((-winnerIndex * sliceDeg) % 360 + 360) % 360;
-      let deltaToTarget = (targetSectorAngle - currentMod + 360) % 360;
-      if (deltaToTarget < 25) deltaToTarget += 360;
+      const targetAngleMod = (((-winnerSliceIdx * sliceDeg + suspenseOffset) % 360) + 360) % 360;
+      let deltaToTarget = (targetAngleMod - currentMod + 360) % 360;
+      if (deltaToTarget < 30) deltaToTarget += 360;
+
       const extraSpins = 360 * 12;
       const startAngle = state.dealerFeeAngle;
       const endAngle = startAngle + extraSpins + deltaToTarget;
 
-      let lastSliceIdx = Math.floor(startAngle / sliceDeg);
-
-      state.dealerFeeCandidates = candidates;
+      state.dealerFeeSlices = slices;
+      state.dealerFeeWinnerSliceIdx = winnerSliceIdx;
       state.dealerFeeWinner = winnerName;
-      state.pointerKickDeg = 0;
       state.isDrawingDealerFee = true;
       state.dealerFeeDone = false;
       state.dealerFeeWinCelebration = false;
@@ -477,31 +519,17 @@
       function animateWheel(now) {
         const elapsed = now - startTime;
         const progress = Math.min(1, elapsed / duration);
-        const curved = tenSecondRouletteCurve(progress);
-        const nextAngle = startAngle + (endAngle - startAngle) * curved;
+        const curved = tenSecondSmoothCurve(progress);
+        state.dealerFeeAngle = startAngle + (endAngle - startAngle) * curved;
 
-        const curSliceIdx = Math.floor(nextAngle / sliceDeg);
-        if (curSliceIdx !== lastSliceIdx) {
-          lastSliceIdx = curSliceIdx;
-          state.pointerKickDeg = -22;
-        } else {
-          state.pointerKickDeg *= 0.75;
-        }
-
-        state.dealerFeeAngle = nextAngle;
+        // 회전 도중 DOM 재렌더링 없이 캔버스만 직접 그려 깜빡임 및 튕김 제거
         drawWheelCanvas();
-
-        const ptrEl = document.getElementById('roulettePointer');
-        if (ptrEl) {
-          ptrEl.style.transform = 'translateX(-50%) rotate(' + state.pointerKickDeg.toFixed(1) + 'deg)';
-        }
 
         if (progress < 1) {
           rouletteRafId = requestAnimationFrame(animateWheel);
         } else {
           rouletteRafId = null;
           state.dealerFeeAngle = endAngle;
-          state.pointerKickDeg = 0;
           state.isDrawingDealerFee = false;
           state.dealerFeeDone = true;
           state.dealerFeeWinCelebration = true;
@@ -528,30 +556,30 @@
       const prize1 = (Number(state.prize1Man) || 0) * 10000;
       const prize2 = (Number(state.prize2Man) || 0) * 10000;
       const prize3 = (Number(state.prize3Man) || 0) * 10000;
-      const totalPrize = prize1 + prize2 + prize3;
       const gameFee = (Number(state.gameFeeMan) || 0) * 10000;
 
       const enriched = state.playerEntries.map(p => {
         const wonAmount = (Number(p.amountMan) || 0) * 10000;
-        const isPlus = p.sign === '+';
-        const isMinus = p.sign === '-';
+        const signedAmount = wonAmount === 0 ? 0 : (p.sign === '+' ? wonAmount : -wonAmount);
         return {
           ...p,
           wonAmount,
-          plusAmount: isPlus ? wonAmount : 0,
-          lossAmount: isMinus ? wonAmount : 0
+          signedAmount,
+          plusAmount: signedAmount > 0 ? signedAmount : 0,
+          lossAmount: signedAmount < 0 ? -signedAmount : 0
         };
       });
 
       const totalPlus = enriched.reduce((s, p) => s + p.plusAmount, 0);
       const totalLoss = enriched.reduce((s, p) => s + p.lossAmount, 0);
 
+      // 총 맨징 금액(마이너스 합계 - 플러스 합계)
       const grossManjing = Math.max(0, totalLoss - totalPlus);
-      const netManjing = Math.max(0, grossManjing - gameFee - totalPrize);
 
-      const sortedPlusPlayers = enriched
-        .filter(p => p.sign === '+')
-        .sort((a, b) => b.plusAmount - a.plusAmount);
+      // 전체 참석 인원을 최종 금액 내림차순으로 정렬 (플러스 > 0원 > 마이너스 적은 순)
+      const rankedPlayers = enriched
+        .slice()
+        .sort((a, b) => b.signedAmount - a.signedAmount);
 
       const medalDefs = [
         { rank: 1, medal: '🥇', label: '1등', prize: prize1 },
@@ -559,19 +587,27 @@
         { rank: 3, medal: '🥉', label: '3등', prize: prize3 }
       ];
 
-      const topPrizeWinners = medalDefs
-        .map((m, i) => {
-          const winner = sortedPlusPlayers[i];
-          if (!winner) return null;
-          return {
-            ...m,
-            name: winner.name,
-            plusAmount: winner.plusAmount
-          };
-        })
-        .filter(Boolean);
+      // 1~3등 중 상금을 입력한 구간(prize > 0)까지만 상위 순위 순서대로 지급
+      const topPrizeWinners = [];
+      for (let i = 0; i < medalDefs.length; i++) {
+        const def = medalDefs[i];
+        const player = rankedPlayers[i];
+        if (def.prize > 0 && player) {
+          topPrizeWinners.push({
+            ...def,
+            name: player.name,
+            signedAmount: player.signedAmount
+          });
+        }
+      }
 
-      const lossPlayers = enriched.filter(p => p.sign === '-');
+      const totalPrize = topPrizeWinners.reduce((s, w) => s + w.prize, 0);
+
+      // 게임 구조: 마이너스 합계(= 플러스 + 맨징)에서 1~3등 상금 지급 및 오늘의 게임비 차감 후 남은 금액으로 최종 맨징
+      const netManjing = Math.max(0, totalLoss - totalPrize - gameFee);
+
+      // 실제 손실이 있는 인원만 비율 배분
+      const lossPlayers = enriched.filter(p => p.lossAmount > 0);
 
       const rawLossItems = lossPlayers.map(p => {
         const ratio = (totalLoss > 0 && p.lossAmount > 0) ? (p.lossAmount / totalLoss) : 0;
@@ -653,6 +689,7 @@
         '• 총 손실 금액: -' + fmt(r.totalLoss) + '원',
         '• 총 맨징 금액: ' + fmt(r.grossManjing) + '원',
         '• 오늘의 게임비: -' + fmt(r.gameFee) + '원',
+        '• 상금 합계: -' + fmt(r.totalPrize) + '원',
         '• 반올림: ' + (state.roundTo100 ? '100원 단위' : '원 단위'),
         '',
         '📉 손실 인원 맨징 내역'
@@ -676,7 +713,7 @@
           lines.push(w.medal + ' ' + w.label + ' ' + w.name + ' → 상금 ' + fmt(w.prize) + '원');
         });
       } else {
-        lines.push('• 플러스 상금 대상자 없음');
+        lines.push('• 입력된 상금 없음');
       }
 
       lines.push('', '💰 최종 맨징 금액: ' + fmt(r.netManjing) + '원');
@@ -724,7 +761,7 @@
       const width = 1040;
       const lossCount = Math.max(r.lossItems.length, 1);
       const prizeCount = Math.max(r.topPrizeWinners.length, 1);
-      const height = 350 + lossCount * 76 + prizeCount * 60;
+      const height = 385 + lossCount * 76 + prizeCount * 60;
 
       const canvas = document.createElement('canvas');
       canvas.width = width;
@@ -748,12 +785,20 @@
       ctx.fillStyle = '#e2e8f0';
       ctx.font = 'bold 20px sans-serif';
       ctx.fillText(
-        '총 플러스 +' + fmt(r.totalPlus) + '원  |  총 손실 -' + fmt(r.totalLoss) + '원  |  총 맨징 ' + fmt(r.grossManjing) + '원  |  게임비 -' + fmt(r.gameFee) + '원',
+        '총 플러스 +' + fmt(r.totalPlus) + '원   |   총 손실 -' + fmt(r.totalLoss) + '원   |   총 맨징 ' + fmt(r.grossManjing) + '원',
         56,
         122
       );
 
-      let curY = 166;
+      ctx.fillStyle = '#fde68a';
+      ctx.font = 'bold 19px sans-serif';
+      ctx.fillText(
+        '오늘의 게임비 -' + fmt(r.gameFee) + '원   |   상금 합계 -' + fmt(r.totalPrize) + '원   →   최종 맨징 ' + fmt(r.netManjing) + '원',
+        56,
+        156
+      );
+
+      let curY = 200;
       ctx.fillStyle = '#fda4af';
       ctx.font = 'bold 22px sans-serif';
       ctx.fillText('손실 인원 맨징 내역', 56, curY);
@@ -774,15 +819,15 @@
           // 2. 손실액(비율)
           ctx.fillStyle = '#fda4af';
           ctx.font = '19px sans-serif';
-          ctx.fillText('-' + fmt(item.lossAmount) + '원 (' + (item.ratio * 100).toFixed(1) + '%)', 255, y + 15);
+          ctx.fillText('-' + fmt(item.lossAmount) + '원 (' + (item.ratio * 100).toFixed(1) + '%)', 250, y + 15);
 
           // 3. 맨징금액 (수평 정렬)
           ctx.fillStyle = '#34d399';
           ctx.font = 'bold 21px sans-serif';
           ctx.textAlign = 'right';
-          ctx.fillText('맨징 +' + fmt(item.settled) + '원', width - 255, y + 15);
+          ctx.fillText('맨징 +' + fmt(item.settled) + '원', width - 295, y + 15);
 
-          // 4. 최종입금액 (수평 정렬, 기존 최종손실 색상 유지)
+          // 4. 최종입금액 (수평 정렬, 기존 색상 유지)
           ctx.fillStyle = '#fda4af';
           ctx.font = 'bold 21px sans-serif';
           ctx.fillText('최종입금액 -' + fmt(item.finalLoss) + '원', width - 76, y + 15);
@@ -796,7 +841,7 @@
         curY += 62;
       }
 
-      // 오늘의 상금 (메달 + 1등/2등/3등 표기, 괄호 설명 제거)
+      // 오늘의 상금 (메달 + 1등/2등/3등 표기)
       ctx.fillStyle = '#fde68a';
       ctx.font = 'bold 22px sans-serif';
       ctx.fillText('오늘의 상금', 56, curY);
@@ -823,7 +868,7 @@
       } else {
         ctx.fillStyle = '#94a3b8';
         ctx.font = '20px sans-serif';
-        ctx.fillText('플러스 상금 대상자가 없습니다.', 76, curY + 10);
+        ctx.fillText('입력된 상금이 없습니다.', 76, curY + 10);
         curY += 54;
       }
 
@@ -922,13 +967,17 @@
         '<canvas id="fireworkCanvas" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:20;"></canvas>' +
         '<div style="position:relative;z-index:10;">' +
         '<div style="font-size:11px;font-weight:900;letter-spacing:1.4px;color:#fcd34d;">🎡 DEALER FEE ROULETTE</div>' +
-        '<div style="font-size:16px;font-weight:900;color:#fff;margin-top:2px;margin-bottom:14px;">' +
+        '<div style="font-size:16px;font-weight:900;color:#fff;margin-top:2px;margin-bottom:16px;">' +
         (state.dealerFeeDone && !state.isDrawingDealerFee ? '딜러비 추첨 결과!' : '딜러비 원형 룰렛') +
         '</div>' +
 
-        '<div style="position:relative;width:262px;height:262px;margin:0 auto 14px auto;display:flex;align-items:center;justify-content:center;">' +
-        '<div id="roulettePointer" style="position:absolute;top:-9px;left:50%;transform:translateX(-50%);transform-origin:50% 4px;z-index:15;width:0;height:0;border-left:14px solid transparent;border-right:14px solid transparent;border-top:25px solid #fbbf24;filter:drop-shadow(0 3px 6px rgba(0,0,0,0.75));transition:transform 0.04s linear;"></div>' +
-        '<canvas id="rouletteWheelCanvas" width="254" height="254" style="width:254px;height:254px;border-radius:999px;box-shadow:0 0 28px rgba(251,191,36,0.28);"></canvas>' +
+        // 상단 고정 걸침 표시 (포인터 + 기준 바)
+        '<div style="position:relative;width:270px;height:270px;margin:0 auto 14px auto;display:flex;align-items:center;justify-content:center;">' +
+        '<div style="position:absolute;top:-12px;left:50%;transform:translateX(-50%);z-index:16;display:flex;flex-direction:column;align-items:center;pointer-events:none;">' +
+        '<div style="width:14px;height:14px;border-radius:999px;background:#fbbf24;border:2px solid #090d16;box-shadow:0 2px 6px rgba(0,0,0,0.6);margin-bottom:-4px;"></div>' +
+        '<div style="width:0;height:0;border-left:13px solid transparent;border-right:13px solid transparent;border-top:28px solid #fbbf24;filter:drop-shadow(0 4px 6px rgba(0,0,0,0.8));"></div>' +
+        '</div>' +
+        '<canvas id="rouletteWheelCanvas" width="264" height="264" style="width:264px;height:264px;border-radius:999px;box-shadow:0 0 28px rgba(251,191,36,0.28);"></canvas>' +
         '</div>' +
 
         (state.dealerFeeDone && !state.isDrawingDealerFee
@@ -1085,7 +1134,7 @@
                 '<span style="font-size:13px;font-weight:900;color:#fbbf24;">' + fmt(w.prize) + '원</span>' +
                 '</div>'
               ).join('')
-            : '<div style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:9px;text-align:center;font-size:11px;color:#94a3b8;">플러스 입력 인원이 없어 상금 대상자가 없습니다.</div>';
+            : '<div style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:9px;text-align:center;font-size:11px;color:#94a3b8;">입력된 상금이 없습니다.</div>';
 
           resultBlock =
             '<div style="background:#060a13;border:1px solid #fbbf24;border-radius:14px;padding:11px;margin-top:12px;">' +
@@ -1104,9 +1153,10 @@
             '<div style="font-size:12px;font-weight:900;color:#fde68a;margin-top:3px;">' + fmt(r.grossManjing) + '원</div>' +
             '</div></div>' +
 
-            '<div style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:8px 10px;font-size:11px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">' +
-            '<span style="color:#94a3b8;">오늘의 게임비 차감</span>' +
-            '<span style="font-weight:900;color:#fda4af;">-' + fmt(r.gameFee) + '원</span>' +
+            '<div style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:8px 10px;font-size:11px;margin-bottom:10px;">' +
+            '<div style="display:flex;justify-content:space-between;margin-bottom:4px;"><span style="color:#94a3b8;">총 손실 (플러스 + 맨징)</span><span style="font-weight:800;color:#fff;">' + fmt(r.totalLoss) + '원</span></div>' +
+            '<div style="display:flex;justify-content:space-between;margin-bottom:4px;"><span style="color:#94a3b8;">(-) 오늘의 상금 합계</span><span style="font-weight:800;color:#fda4af;">-' + fmt(r.totalPrize) + '원</span></div>' +
+            '<div style="display:flex;justify-content:space-between;"><span style="color:#94a3b8;">(-) 오늘의 게임비</span><span style="font-weight:800;color:#fda4af;">-' + fmt(r.gameFee) + '원</span></div>' +
             '</div>' +
 
             '<div style="font-size:11px;font-weight:900;color:#fda4af;margin-bottom:6px;">손실 인원 비율별 맨징 내역 (' + r.lossItems.length + '명)</div>' +
@@ -1124,30 +1174,31 @@
             '</div>';
         }
 
+        // 입력란 순서: 1. 오늘의 상금 -> 2. 참석 인원 최종금액 -> 3. 오늘의 게임비
         tabBody = '<div style="' + cardStyle + '">' +
           '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">' +
-          '<span style="font-size:14px;font-weight:900;color:#fcd34d;">오늘의 상금 & 게임비</span>' +
+          '<span style="font-size:14px;font-weight:900;color:#fcd34d;">오늘의 상금</span>' +
           '<button type="button" data-act="toggleR100" style="padding:5px 10px;border-radius:999px;border:1px solid ' + (state.roundTo100 ? '#fbbf24' : '#334155') + ';background:' + (state.roundTo100 ? 'rgba(251,191,36,0.2)' : '#1e293b') + ';color:#fde68a;font-size:11px;font-weight:800;cursor:pointer;">' + (state.roundTo100 ? '100원 반올림 ON' : '100원 반올림 OFF') + '</button>' +
           '</div>' +
 
-          '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:8px;">' +
-          '<div><div style="font-size:11px;font-weight:800;color:#fcd34d;margin-bottom:3px;">1등 상금</div>' + manBox('p1ManInp', state.prize1Man) + '</div>' +
-          '<div><div style="font-size:11px;font-weight:800;color:#e2e8f0;margin-bottom:3px;">2등 상금</div>' + manBox('p2ManInp', state.prize2Man) + '</div>' +
-          '<div><div style="font-size:11px;font-weight:800;color:#cbd5e1;margin-bottom:3px;">3등 상금</div>' + manBox('p3ManInp', state.prize3Man) + '</div>' +
+          '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:12px;">' +
+          '<div><div style="font-size:11px;font-weight:800;color:#fcd34d;margin-bottom:3px;">🥇 1등 상금</div>' + manBox('p1ManInp', state.prize1Man) + '</div>' +
+          '<div><div style="font-size:11px;font-weight:800;color:#e2e8f0;margin-bottom:3px;">🥈 2등 상금</div>' + manBox('p2ManInp', state.prize2Man) + '</div>' +
+          '<div><div style="font-size:11px;font-weight:800;color:#cbd5e1;margin-bottom:3px;">🥉 3등 상금</div>' + manBox('p3ManInp', state.prize3Man) + '</div>' +
           '</div>' +
 
-          '<div style="margin-bottom:12px;">' +
-          '<div style="font-size:11px;font-weight:800;color:#93c5fd;margin-bottom:3px;">오늘의 게임비</div>' +
-          manBox('gameFeeManInp', state.gameFeeMan) +
-          '</div>' +
-
-          '<div style="border-top:1px solid #1e293b;padding-top:10px;margin-bottom:10px;">' +
+          '<div style="border-top:1px solid #1e293b;padding-top:10px;margin-bottom:12px;">' +
           '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">' +
           '<span style="font-size:13px;font-weight:900;color:#fff;">참석 인원 최종금액 (' + state.playerEntries.length + '명)</span>' +
           '<button type="button" data-act="resetManjing" style="padding:4px 9px;border-radius:8px;border:1px solid #fb7185;background:rgba(136,19,55,0.45);color:#fecdd3;font-size:11px;font-weight:800;cursor:pointer;">초기화</button>' +
           '</div>' +
           '<div style="font-size:11px;color:#94a3b8;margin-bottom:8px;">+ (초록) / - (빨강) 선택 후 금액(만원)을 입력하세요</div>' +
           (entryRows || '<div style="text-align:center;padding:14px;color:#64748b;font-size:12px;">위에서 참석 멤버를 체크해 주세요.</div>') +
+          '</div>' +
+
+          '<div style="border-top:1px solid #1e293b;padding-top:10px;margin-bottom:12px;">' +
+          '<div style="font-size:13px;font-weight:900;color:#93c5fd;margin-bottom:6px;">오늘의 게임비</div>' +
+          manBox('gameFeeManInp', state.gameFeeMan) +
           '</div>' +
 
           '<button type="button" data-act="calcSettle" style="width:100%;height:46px;border-radius:12px;border:none;background:#10b981;color:#060a13;font-size:14px;font-weight:900;cursor:pointer;">🧮 정산 실행하기</button>' +
@@ -1301,8 +1352,8 @@
           } else if (act === 'drawFee') {
             startDealerFeeRoulette();
           } else if (act === 'openFeeModal') {
-            if (!state.dealerFeeCandidates.length) {
-              state.dealerFeeCandidates = getEligibleDealerFee();
+            if (!state.dealerFeeSlices.length) {
+              state.dealerFeeSlices = buildWheelSlices(getEligibleDealerFee());
             }
             state.showDealerFeeModal = true;
             render();
@@ -1316,7 +1367,8 @@
             state.isDrawingDealerFee = false;
             state.showDealerFeeModal = false;
             state.dealerFeeWinner = '';
-            state.dealerFeeCandidates = [];
+            state.dealerFeeWinnerSliceIdx = -1;
+            state.dealerFeeSlices = [];
             state.dealerFeeDone = false;
             state.dealerFeeWinCelebration = false;
             render();
