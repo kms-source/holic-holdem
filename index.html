@@ -56,12 +56,31 @@
       excluded: 'holic_exc_v11'
     };
 
-    const ICM_RATIO_PRESETS = [
-      { id: '50_30_20', label: '50:30:20', ratios: [0.50, 0.30, 0.20] },
-      { id: '60_30_10', label: '60:30:10', ratios: [0.60, 0.30, 0.10] },
-      { id: '65_35', label: '65:35 (2인)', ratios: [0.65, 0.35, 0] },
-      { id: '70_30', label: '70:30 (2인)', ratios: [0.70, 0.30, 0] }
-    ];
+    const ICM_PRESETS_BY_COUNT = {
+      1: [
+        { id: '100', label: '100% (1등 독식)', ratios: [1.0] }
+      ],
+      2: [
+        { id: '65_35', label: '65:35', ratios: [0.65, 0.35] },
+        { id: '70_30', label: '70:30', ratios: [0.70, 0.30] },
+        { id: '60_40', label: '60:40', ratios: [0.60, 0.40] }
+      ],
+      3: [
+        { id: '50_30_20', label: '50:30:20', ratios: [0.50, 0.30, 0.20] },
+        { id: '60_30_10', label: '60:30:10', ratios: [0.60, 0.30, 0.10] },
+        { id: '55_30_15', label: '55:30:15', ratios: [0.55, 0.30, 0.15] }
+      ],
+      4: [
+        { id: '45_27_18_10', label: '45:27:18:10', ratios: [0.45, 0.27, 0.18, 0.10] },
+        { id: '50_25_15_10', label: '50:25:15:10', ratios: [0.50, 0.25, 0.15, 0.10] },
+        { id: '40_30_20_10', label: '40:30:20:10', ratios: [0.40, 0.30, 0.20, 0.10] }
+      ],
+      5: [
+        { id: '40_25_15_12_8', label: '40:25:15:12:8', ratios: [0.40, 0.25, 0.15, 0.12, 0.08] },
+        { id: '45_25_15_10_5', label: '45:25:15:10:5', ratios: [0.45, 0.25, 0.15, 0.10, 0.05] },
+        { id: '35_25_20_12_8', label: '35:25:20:12:8', ratios: [0.35, 0.25, 0.20, 0.12, 0.08] }
+      ]
+    };
 
     function loadArr(key, fallback) {
       try {
@@ -103,9 +122,10 @@
       dealerFeeWinCelebration: false,
       dealerFeeDone: false,
 
-      // 중간 종료 ICM 계산 탭 (총 프라이즈 만원 + 보유 칩 만 칩)
+      // 중간 종료 ICM 계산 탭 (총 프라이즈 만원 + 머니인 1~5명 + 칩비율대로 배분 + 만 칩)
       icmTotalPrizeMan: 0,
-      icmRatioPreset: '50_30_20',
+      icmPaidCount: 3,
+      icmRatioPreset: '50_30_20', // 또는 'chip_ratio'
       icmEntries: [],
       icmLastSig: '',
       icmCalculated: false,
@@ -595,23 +615,94 @@
       render();
     }
 
-    // ==================== ICM (총 프라이즈 금액 + 만 칩 기준 말무스-하빌 공식) ====================
+    // ==================== ICM (머니인 1~5명 + 칩비율대로 배분(1등 독식 기준) + 만 칩) ====================
     function getIcmPrizeBreakdown(totalPrizeWon, playerCount) {
-      const preset = ICM_RATIO_PRESETS.find(p => p.id === state.icmRatioPreset) || ICM_RATIO_PRESETS[0];
-      let [r1, r2, r3] = preset.ratios;
+      const paidCount = Math.min(5, Math.max(1, Number(state.icmPaidCount) || 3));
 
-      // 2인 생존 시 3인 비율 프리셋이면 1·2등 비율로 정규화해 총 프라이즈 100% 분배
-      if (playerCount === 2 && r3 > 0) {
-        const sum2 = r1 + r2;
-        r1 = r1 / sum2;
-        r2 = r2 / sum2;
-        r3 = 0;
+      // "칩비율대로 배분" 선택 시 1등 독식 구조(100%)를 기준으로 계산
+      if (state.icmRatioPreset === 'chip_ratio') {
+        return {
+          isChipRatioMode: true,
+          paidCount,
+          presetLabel: '칩비율대로 배분 (1등 독식 기준)',
+          prizes: [totalPrizeWon]
+        };
       }
 
-      const p1 = Math.round(totalPrizeWon * r1);
-      const p2 = Math.round(totalPrizeWon * r2);
-      const p3 = r3 > 0 ? Math.max(0, totalPrizeWon - p1 - p2) : 0;
-      return { p1, p2, p3, r1, r2, r3, presetLabel: preset.label };
+      const presets = ICM_PRESETS_BY_COUNT[paidCount] || ICM_PRESETS_BY_COUNT[3];
+      const chosen = presets.find(p => p.id === state.icmRatioPreset) || presets[0];
+      let ratios = chosen.ratios.slice(0, paidCount);
+
+      // 생존 인원수가 머니인 인원수보다 적을 경우, 생존 인원 수에 맞춰 비율 정규화
+      if (playerCount > 0 && playerCount < ratios.length) {
+        const sliced = ratios.slice(0, playerCount);
+        const sum = sliced.reduce((s, r) => s + r, 0);
+        ratios = sum > 0 ? sliced.map(r => r / sum) : [1.0];
+      }
+
+      const prizes = [];
+      let allocated = 0;
+      for (let i = 0; i < ratios.length; i++) {
+        if (i === ratios.length - 1) {
+          prizes.push(Math.max(0, totalPrizeWon - allocated));
+        } else {
+          const val = Math.round(totalPrizeWon * ratios[i]);
+          prizes.push(val);
+          allocated += val;
+        }
+      }
+
+      return {
+        isChipRatioMode: false,
+        paidCount,
+        presetLabel: chosen.label,
+        prizes
+      };
+    }
+
+    function computeMalmuthHarvilleWithProbs(chipsArr, prizesArr) {
+      const n = chipsArr.length;
+      const kMax = Math.min(n, prizesArr.length);
+      const ev = new Array(n).fill(0);
+      const placeProbs = Array.from({ length: n }, () => new Array(kMax).fill(0));
+      const totalChips = chipsArr.reduce((s, c) => s + c, 0);
+      if (totalChips <= 0 || kMax <= 0) return { ev, placeProbs };
+
+      // 1등 독식 구조(칩비율대로 배분 또는 머니인 1명)
+      if (kMax === 1 || prizesArr.slice(1, kMax).every(p => p <= 0)) {
+        const p1 = prizesArr[0] || 0;
+        for (let i = 0; i < n; i++) {
+          const prob = chipsArr[i] / totalChips;
+          placeProbs[i][0] = prob;
+          ev[i] = prob * p1;
+        }
+        return { ev, placeProbs };
+      }
+
+      const used = new Array(n).fill(false);
+
+      function dfs(placeIdx, remChips, probSoFar) {
+        if (placeIdx >= kMax || remChips <= 0) return;
+        const prizeForPlace = prizesArr[placeIdx] || 0;
+        for (let i = 0; i < n; i++) {
+          if (used[i]) continue;
+          const c = chipsArr[i];
+          if (c <= 0) continue;
+          const p = probSoFar * (c / remChips);
+          placeProbs[i][placeIdx] += p;
+          if (prizeForPlace > 0) {
+            ev[i] += p * prizeForPlace;
+          }
+          if (placeIdx + 1 < kMax) {
+            used[i] = true;
+            dfs(placeIdx + 1, remChips - c, p);
+            used[i] = false;
+          }
+        }
+      }
+
+      dfs(0, totalChips, 1);
+      return { ev, placeProbs };
     }
 
     function runIcmCalculation() {
@@ -637,48 +728,23 @@
         return;
       }
 
-      const { p1, p2, p3, presetLabel } = getIcmPrizeBreakdown(totalPrize, n);
+      const breakdown = getIcmPrizeBreakdown(totalPrize, n);
+      const { prizes, isChipRatioMode, paidCount, presetLabel } = breakdown;
       const totalChipsMan = activePlayers.reduce((s, p) => s + p.chipsMan, 0);
       const totalChips = activePlayers.reduce((s, p) => s + p.chips, 0);
 
-      // 정확 말무스-하빌 1·2·3등 입상 확률 계산
-      const prob1 = activePlayers.map(p => p.chips / totalChips);
-      const prob2 = new Array(n).fill(0);
-      const prob3 = new Array(n).fill(0);
-
-      for (let i = 0; i < n; i++) {
-        const remAfter1 = totalChips - activePlayers[i].chips;
-        if (remAfter1 <= 0) continue;
-
-        for (let j = 0; j < n; j++) {
-          if (j === i) continue;
-          const p_ij = prob1[i] * (activePlayers[j].chips / remAfter1);
-          prob2[j] += p_ij;
-
-          if (n >= 3 && p3 > 0) {
-            const remAfter2 = remAfter1 - activePlayers[j].chips;
-            if (remAfter2 > 0) {
-              for (let k = 0; k < n; k++) {
-                if (k === i || k === j) continue;
-                prob3[k] += p_ij * (activePlayers[k].chips / remAfter2);
-              }
-            }
-          }
-        }
-      }
+      const chipsArr = activePlayers.map(p => p.chips);
+      const { ev, placeProbs } = computeMalmuthHarvilleWithProbs(chipsArr, prizes);
 
       const rawItems = activePlayers.map((p, idx) => {
         const chipRatio = p.chips / totalChips;
-        const ev = prob1[idx] * p1 + prob2[idx] * p2 + (n >= 3 && p3 > 0 ? prob3[idx] * p3 : 0);
         const chipChop = totalPrize * chipRatio;
         return {
           ...p,
           chipRatio,
-          p1: prob1[idx],
-          p2: prob2[idx],
-          p3: n >= 3 && p3 > 0 ? prob3[idx] : 0,
-          rawEv: ev,
-          payout: roundAmt(ev, state.roundTo100),
+          probs: placeProbs[idx],
+          rawEv: ev[idx],
+          payout: roundAmt(ev[idx], state.roundTo100),
           chipChop: roundAmt(chipChop, state.roundTo100)
         };
       });
@@ -704,9 +770,9 @@
 
       state.icmResult = {
         totalPrize,
-        p1,
-        p2,
-        p3,
+        prizes,
+        isChipRatioMode,
+        paidCount,
         presetLabel,
         totalChipsMan,
         playerCount: n,
@@ -714,7 +780,7 @@
       };
       state.icmCalculated = true;
       render();
-      notify('ICM 상금 분배 계산이 완료되었습니다!');
+      notify(isChipRatioMode ? '칩 비율 기준 분배 계산 완료!' : 'ICM 상금 분배 계산 완료!');
     }
 
     function getActiveIcmData() {
@@ -725,16 +791,22 @@
       return state.icmResult;
     }
 
+    function formatPrizeBreakdownText(r) {
+      if (r.isChipRatioMode) {
+        return '칩비율대로 배분 (1등 독식 기준 · 1등 ' + fmt(r.totalPrize) + '원)';
+      }
+      const parts = r.prizes.map((amt, idx) => (idx + 1) + '등 ' + fmt(amt) + '원');
+      return '머니인 ' + r.paidCount + '명 (' + r.presetLabel + ' · ' + parts.join(' / ') + ')';
+    }
+
     function buildIcmShareText() {
       const r = getActiveIcmData();
       if (!r) return '';
-      const prizeDetail = r.p3 > 0
-        ? ('1등 ' + fmt(r.p1) + ' / 2등 ' + fmt(r.p2) + ' / 3등 ' + fmt(r.p3))
-        : ('1등 ' + fmt(r.p1) + ' / 2등 ' + fmt(r.p2));
 
       const lines = [
         '📊 [Holic] 홀덤 ICM 상금 분배',
-        '• 총 프라이즈 금액: ' + fmt(r.totalPrize) + '원 (' + prizeDetail + ')',
+        '• 총 프라이즈 금액: ' + fmt(r.totalPrize) + '원',
+        '• 배분 방식: ' + formatPrizeBreakdownText(r),
         '• 생존 인원: ' + r.playerCount + '명 (총 ' + fmtManChips(r.totalChipsMan) + '만 칩)',
         '• 반올림: ' + (state.roundTo100 ? '100원 단위' : '원 단위'),
         ''
@@ -743,7 +815,7 @@
         lines.push(
           (idx + 1) + '. ' + it.name +
           ' - ' + fmtManChips(it.chipsMan) + '만 칩 (' + (it.chipRatio * 100).toFixed(1) + '%)' +
-          ' → ICM 분배 +' + fmt(it.payout) + '원'
+          ' → 분배금 +' + fmt(it.payout) + '원'
         );
       });
       return lines.join('\n');
@@ -821,11 +893,8 @@
       );
 
       ctx.fillStyle = '#fde68a';
-      ctx.font = 'bold 18px sans-serif';
-      const subPrize = r.p3 > 0
-        ? ('배분 기준: 1등 ' + fmt(r.p1) + '원  ·  2등 ' + fmt(r.p2) + '원  ·  3등 ' + fmt(r.p3) + '원')
-        : ('배분 기준: 1등 ' + fmt(r.p1) + '원  ·  2등 ' + fmt(r.p2) + '원');
-      ctx.fillText(subPrize, 56, 154);
+      ctx.font = 'bold 17px sans-serif';
+      ctx.fillText(formatPrizeBreakdownText(r), 56, 154);
 
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
       ctx.lineWidth = 2;
@@ -851,7 +920,7 @@
         ctx.fillStyle = '#34d399';
         ctx.font = 'bold 24px sans-serif';
         ctx.textAlign = 'right';
-        ctx.fillText('ICM +' + fmt(item.payout) + '원', width - 76, y + 17);
+        ctx.fillText('+' + fmt(item.payout) + '원', width - 76, y + 17);
         ctx.textAlign = 'left';
       });
 
@@ -1449,17 +1518,41 @@
         const activeCount = state.icmEntries.filter(p => p.active && parseChipsMan(p.chipsManStr) > 0).length;
 
         const previewTotalPrize = (Number(state.icmTotalPrizeMan) || 0) * 10000;
-        const previewSplit = getIcmPrizeBreakdown(previewTotalPrize, activeCount >= 2 ? activeCount : 3);
+        const previewSplit = getIcmPrizeBreakdown(previewTotalPrize, activeCount >= 1 ? activeCount : state.icmPaidCount);
 
-        const ratioPresetButtons = ICM_RATIO_PRESETS.map(pr => {
+        const paidCountButtons = [1, 2, 3, 4, 5].map(cnt => {
+          const isSel = state.icmPaidCount === cnt;
+          return '<button type="button" data-act="setIcmPaidCount" data-count="' + cnt + '" style="height:34px;border-radius:8px;font-size:12px;font-weight:900;cursor:pointer;' +
+            (isSel
+              ? 'background:#fbbf24;color:#060a13;border:1px solid #fde047;'
+              : 'background:#060a13;color:#cbd5e1;border:1px solid #1e293b;') + '">' +
+            cnt + '명' +
+            '</button>';
+        }).join('');
+
+        const currentPresets = ICM_PRESETS_BY_COUNT[state.icmPaidCount] || ICM_PRESETS_BY_COUNT[3];
+        const ratioPresetButtons = currentPresets.map(pr => {
           const isSel = state.icmRatioPreset === pr.id;
-          return '<button type="button" data-act="setIcmRatio" data-ratio="' + pr.id + '" style="height:32px;border-radius:8px;font-size:11px;font-weight:900;cursor:pointer;white-space:nowrap;' +
+          return '<button type="button" data-act="setIcmRatio" data-ratio="' + pr.id + '" style="height:34px;padding:0 6px;border-radius:8px;font-size:11px;font-weight:900;cursor:pointer;white-space:nowrap;' +
             (isSel
               ? 'background:rgba(56,189,248,0.22);color:#7dd3fc;border:1px solid #38bdf8;'
               : 'background:#060a13;color:#94a3b8;border:1px solid #1e293b;') + '">' +
             pr.label +
             '</button>';
         }).join('');
+
+        const isChipRatioSel = state.icmRatioPreset === 'chip_ratio';
+        const chipRatioBtnHtml =
+          '<button type="button" data-act="setIcmRatio" data-ratio="chip_ratio" style="height:34px;padding:0 8px;border-radius:8px;font-size:11px;font-weight:900;cursor:pointer;white-space:nowrap;' +
+          (isChipRatioSel
+            ? 'background:rgba(16,185,129,0.25);color:#6ee7b7;border:1px solid #34d399;'
+            : 'background:#060a13;color:#fde68a;border:1px solid rgba(251,191,36,0.35);') + '">' +
+          '칩비율대로 배분' +
+          '</button>';
+
+        const previewLineText = previewSplit.isChipRatioMode
+          ? ('칩비율대로 배분 (1등 독식 기준 · 1등 ' + fmt(previewSplit.prizes[0]) + '원)')
+          : previewSplit.prizes.map((amt, i) => (i + 1) + '등 ' + fmt(amt) + '원').join(' · ');
 
         const icmRows = state.icmEntries.map((p, idx) => {
           const isAlive = p.active;
@@ -1490,7 +1583,10 @@
         if (state.icmCalculated && ir) {
           icmResultBlock =
             '<div style="background:#060a13;border:1px solid #38bdf8;border-radius:14px;padding:11px;margin-top:12px;">' +
-            '<div style="font-size:12px;font-weight:900;color:#38bdf8;margin-bottom:8px;">📊 ICM 상금 분배 결과</div>' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">' +
+            '<span style="font-size:12px;font-weight:900;color:#38bdf8;">📊 상금 분배 결과</span>' +
+            '<span style="font-size:10px;font-weight:800;color:#fde68a;">' + (ir.isChipRatioMode ? '칩비율대로 배분 (1등 독식)' : ('머니인 ' + ir.paidCount + '명 · ' + ir.presetLabel)) + '</span>' +
+            '</div>' +
             '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;text-align:center;margin-bottom:10px;">' +
             '<div style="background:#0f172a;border:1px solid rgba(56,189,248,0.35);border-radius:10px;padding:8px 4px;">' +
             '<div style="font-size:10px;font-weight:800;color:#93c5fd;">생존 인원</div>' +
@@ -1506,9 +1602,9 @@
             '</div></div>' +
 
             ir.items.map((it, i) => {
-              const probText = it.p3 > 0
-                ? ('1등 ' + (it.p1 * 100).toFixed(0) + '% · 2등 ' + (it.p2 * 100).toFixed(0) + '% · 3등 ' + (it.p3 * 100).toFixed(0) + '%')
-                : ('1등 ' + (it.p1 * 100).toFixed(1) + '% · 2등 ' + (it.p2 * 100).toFixed(1) + '%');
+              const probText = ir.isChipRatioMode
+                ? ('1등 독식 기준 · 칩 비중 ' + (it.chipRatio * 100).toFixed(1) + '%')
+                : ('입상확률: ' + it.probs.map((pr, pIdx) => (pIdx + 1) + '등 ' + (pr * 100).toFixed(0) + '%').join(' · '));
 
               return '<div style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:9px 10px;margin-bottom:6px;">' +
                 '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">' +
@@ -1516,8 +1612,8 @@
                 '<span style="font-size:14px;font-weight:900;color:#34d399;">+' + fmt(it.payout) + '원</span>' +
                 '</div>' +
                 '<div style="display:flex;justify-content:space-between;font-size:10px;color:#94a3b8;">' +
-                '<span>입상확률: ' + probText + '</span>' +
-                '<span>단순칩비율: ' + fmt(it.chipChop) + '원</span>' +
+                '<span>' + probText + '</span>' +
+                (!ir.isChipRatioMode ? ('<span>단순칩비율: ' + fmt(it.chipChop) + '원</span>') : '') +
                 '</div></div>';
             }).join('') +
             '</div>';
@@ -1528,21 +1624,26 @@
           '<span style="font-size:14px;font-weight:900;color:#38bdf8;">중간 종료 ICM 계산기</span>' +
           '<button type="button" data-act="toggleR100" style="padding:5px 10px;border-radius:999px;border:1px solid ' + (state.roundTo100 ? '#fbbf24' : '#334155') + ';background:' + (state.roundTo100 ? 'rgba(251,191,36,0.2)' : '#1e293b') + ';color:#fde68a;font-size:11px;font-weight:800;cursor:pointer;">' + (state.roundTo100 ? '100원 반올림 ON' : '100원 반올림 OFF') + '</button>' +
           '</div>' +
-          '<div style="font-size:11px;color:#94a3b8;margin-bottom:10px;">총 프라이즈 금액과 생존 인원의 보유 칩(만 칩)을 입력하면 ICM으로 상금을 분배합니다</div>' +
+          '<div style="font-size:11px;color:#94a3b8;margin-bottom:10px;">총 프라이즈 금액과 머니인 인원, 보유 칩(만 칩)을 설정해 상금을 분배합니다</div>' +
 
           '<div style="margin-bottom:8px;">' +
           '<div style="font-size:12px;font-weight:900;color:#fcd34d;margin-bottom:4px;">총 프라이즈 금액</div>' +
           manBox('icmTotalPrizeInp', state.icmTotalPrizeMan) +
           '</div>' +
 
+          '<div style="background:#060a13;border:1px solid #1e293b;border-radius:12px;padding:9px;margin-bottom:8px;">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">' +
+          '<span style="font-size:11px;font-weight:900;color:#fde68a;">머니인 인원 설정</span>' +
+          '<span style="font-size:11px;font-weight:800;color:#94a3b8;">입상 ' + state.icmPaidCount + '명 기준</span>' +
+          '</div>' +
+          '<div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;">' + paidCountButtons + '</div>' +
+          '</div>' +
+
           '<div style="background:#060a13;border:1px solid #1e293b;border-radius:12px;padding:9px;margin-bottom:12px;">' +
-          '<div style="font-size:11px;font-weight:800;color:#94a3b8;margin-bottom:6px;">상금 배분 비율 (ICM 기준)</div>' +
-          '<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-bottom:7px;">' + ratioPresetButtons + '</div>' +
-          '<div style="font-size:11px;color:#fde68a;text-align:right;font-weight:800;">' +
-          (previewSplit.p3 > 0
-            ? ('1등 ' + fmt(previewSplit.p1) + '원 · 2등 ' + fmt(previewSplit.p2) + '원 · 3등 ' + fmt(previewSplit.p3) + '원')
-            : ('1등 ' + fmt(previewSplit.p1) + '원 · 2등 ' + fmt(previewSplit.p2) + '원')) +
-          '</div></div>' +
+          '<div style="font-size:11px;font-weight:900;color:#93c5fd;margin-bottom:6px;">상금 배분 비율 (머니인 ' + state.icmPaidCount + '명)</div>' +
+          '<div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:7px;">' + ratioPresetButtons + chipRatioBtnHtml + '</div>' +
+          '<div style="font-size:11px;color:#fde68a;text-align:right;font-weight:800;line-height:1.4;">' + previewLineText + '</div>' +
+          '</div>' +
 
           '<div style="border-top:1px solid #1e293b;padding-top:10px;margin-bottom:10px;">' +
           '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">' +
@@ -1553,7 +1654,7 @@
           (icmRows || '<div style="text-align:center;padding:14px;color:#64748b;font-size:12px;">위에서 참석 멤버를 체크해 주세요.</div>') +
           '</div>' +
 
-          '<button type="button" data-act="calcIcm" style="width:100%;height:46px;border-radius:12px;border:none;background:#38bdf8;color:#060a13;font-size:14px;font-weight:900;cursor:pointer;">📊 ICM 상금 분배 계산</button>' +
+          '<button type="button" data-act="calcIcm" style="width:100%;height:46px;border-radius:12px;border:none;background:#38bdf8;color:#060a13;font-size:14px;font-weight:900;cursor:pointer;">📊 상금 분배 계산 실행</button>' +
 
           icmResultBlock +
 
@@ -1869,6 +1970,15 @@
             if (state.activeTab === 'icm' && state.icmCalculated) runIcmCalculation();
             else if (state.activeTab === 'manjing' && state.settlementCalculated) runManjingSettlement();
             else render();
+          } else if (act === 'setIcmPaidCount') {
+            const cnt = Number(el.getAttribute('data-count')) || 3;
+            state.icmPaidCount = cnt;
+            if (state.icmRatioPreset !== 'chip_ratio') {
+              const presets = ICM_PRESETS_BY_COUNT[cnt] || ICM_PRESETS_BY_COUNT[3];
+              state.icmRatioPreset = presets[0].id;
+            }
+            state.icmCalculated = false;
+            render();
           } else if (act === 'setIcmRatio') {
             state.icmRatioPreset = el.getAttribute('data-ratio');
             state.icmCalculated = false;
@@ -1879,6 +1989,8 @@
             render();
           } else if (act === 'resetIcm') {
             state.icmTotalPrizeMan = 0;
+            state.icmPaidCount = 3;
+            state.icmRatioPreset = '50_30_20';
             state.icmEntries = state.icmEntries.map(p => ({ ...p, active: true, chipsManStr: '' }));
             state.icmCalculated = false;
             state.icmResult = null;
